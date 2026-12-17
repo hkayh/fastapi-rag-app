@@ -11,5 +11,5 @@ class DocumentCreate(BaseModel):
 
 
 class DocumentResponse(BaseModel):
-    id: UUID
+    id: int
     title: str

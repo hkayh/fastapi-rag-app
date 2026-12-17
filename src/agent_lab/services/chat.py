@@ -6,12 +6,19 @@ DEFAULT_SYSTEM_INSTRUCTION = (
 )
 
 
+from agent_lab.core.llm import LLMClient
+
+
 class ChatService:
-    def __init__(self, llm_client: LLMClient):
+    def __init__(self, llm_client: LLMClient) -> None:
         self._llm_client = llm_client
 
-    def answer_general_chat(self, user_message: str) -> str:
-        return self._llm_client.generate_completion(
-            system_prompt=DEFAULT_SYSTEM_INSTRUCTION,
-            user_prompt=user_message,
+    def send_message(self, message: str) -> str:
+        """Sends a message to the LLM and returns the textual response."""
+        system_prompt = "You are a helpful, concise AI assistant."
+        # Unpack the tuple: (content, usage)
+        reply_content, _ = self._llm_client.generate_completion(
+            system_prompt=system_prompt,
+            user_prompt=message,
         )
+        return reply_content

@@ -12,3 +12,32 @@ class ChatRequest(BaseModel):
 
 class ChatResponse(BaseModel):
     reply: str
+
+
+class DocumentChatRequest(BaseModel):
+    """Payload sent by the client to query a document."""
+
+    question: str = Field(
+        ...,
+        min_length=3,
+        max_length=1000,
+        description="The question to ask about the document content.",
+        examples=["What are the payment milestones defined in the contract?"],
+    )
+
+
+class ChatUsage(BaseModel):
+    """Token consumption metrics from the LLM provider."""
+
+    prompt_tokens: int
+    completion_tokens: int
+    total_tokens: int
+
+
+class DocumentChatResponse(BaseModel):
+    """Structured response returned to the client."""
+
+    document_id: int
+    question: str | None = None
+    answer: str
+    usage: ChatUsage
