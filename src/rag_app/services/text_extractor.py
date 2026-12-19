@@ -1,3 +1,5 @@
+"""Text extraction from uploaded .txt, .md, and .pdf files."""
+
 import io
 from pypdf import PdfReader
 

@@ -1,0 +1,118 @@
+# fastapi-rag-app
+
+FastAPI-based RAG (Retrieval-Augmented Generation) API for document ingestion and grounded question answering. Built with Python 3.14+, FastAPI, SQLAlchemy, and uv.
+
+## Architecture / Layout
+
+```text
+fastapi-rag-app/
+├── pyproject.toml          # uv project config (package: rag-app)
+├── src/
+│   └── rag_app/
+│       ├── __init__.py
+│       ├── main.py         # FastAPI app factory, lifespan, CORS, uvicorn entry point
+│       ├── api/
+│       │   ├── auth.py     # API-key authentication dependency
+│       │   ├── deps.py     # DB session, LLM client, service dependencies
+│       │   └── v1/
+│       │       ├── routes/
+│       │       │   ├── chat.py       # POST /chat
+│       │       │   ├── document.py   # POST /documents, GET /documents/{id}, POST /documents/{id}/chat
+│       │       │   └── file.py       # POST /files/upload
+│       ├── core/
+│       │   ├── config.py   # pydantic-settings (API_KEY, CORS_ORIGINS, OPENAI_*)
+│       │   ├── database.py # SQLAlchemy engine, Base, get_db
+│       │   ├── errors.py   # LLM domain exceptions
+│       │   └── llm.py      # OpenAI SDK wrapper (LLMClient)
+│       ├── models/
+│       │   └── document.py # SQLAlchemy Document model
+│       ├── schemas/
+│       │   ├── chat.py     # ChatRequest, ChatResponse, DocumentChatRequest, DocumentChatResponse
+│       │   └── document.py # DocumentCreate, DocumentResponse
+│       └── services/
+│           ├── chat.py           # ChatService
+│           ├── document.py       # create_document
+│           ├── document_chat.py  # DocumentChatService (RAG-lite)
+│           └── text_extractor.py # TextExtractorService (txt/md/pdf)
+├── .env.example            # Environment variable template (no secrets)
+├── .env                    # Local secrets (gitignored, not committed)
+├── .gitignore
+├── uv.lock
+└── README.md
+```
+
+## Setup with uv
+
+```bash
+# Clone the repository
+git clone <repository-url>
+cd fastapi-rag-app
+
+# Create virtual environment and install dependencies
+uv sync
+
+# Activate the virtual environment
+source .venv/bin/activate
+
+# Copy environment template and fill in values
+cp .env.example .env
+# Edit .env with your API keys and settings
+
+# Run the application
+uv run rag-app
+```
+
+## Environment Variables
+
+Copy `.env.example` to `.env` and set the following:
+
+| Variable | Required | Description |
+|----------|----------|-------------|
+| `API_KEY` | Optional (required in production) | Secret key protecting all API endpoints. Send via `Authorization: Bearer <key>` or `X-API-Key` header. |
+| `CORS_ORIGINS` | Optional | JSON array of allowed CORS origins, e.g. `["https://my-app.example.com"]`. `[]` blocks all cross-origin requests. |
+| `OPENAI_API_KEY` | Yes | LLM provider API key. |
+| `base_url` | Yes | LLM provider base URL (e.g., OpenRouter, OpenAI). |
+| `OPENAI_MODEL` | No | Model identifier (default: `openrouter/free`). |
+| `OPENAI_TIMEOUT_SECONDS` | No | Request timeout in seconds (default: `30`). |
+
+**No secrets or `.env` files are committed to this repository.** `.env` is listed in `.gitignore`.
+
+## Usage / API Endpoints
+
+All endpoints require authentication when `API_KEY` is set.
+
+### Authentication
+
+```
+Authorization: Bearer <API_KEY>
+# or
+X-API-Key: <API_KEY>
+```
+
+All routes are prefixed with `/api/v1`.
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `POST` | `/files/upload` | Upload a `.txt`, `.md`, or `.pdf` file (max 5 MB). Extracts text and stores as a document. |
+| `POST` | `/documents` | Register a new document with title and content. |
+| `GET` | `/documents/{document_id}` | Retrieve a document by ID. |
+| `POST` | `/documents/{document_id}/chat` | Ask a question strictly grounded in the document's content (RAG-lite). |
+| `POST` | `/chat` | Send a free-form message to the LLM. |
+
+## Key Flows
+
+- **Ingestion:** File upload → text extraction (txt/md/pdf) → persisted to SQLite via SQLAlchemy.
+- **Retrieval/Gate:** Document chat fetches the stored document, wraps content in `<context>` tags to constrain the LLM, and returns a grounded answer with token usage.
+- **Query endpoint:** `/documents/{document_id}/chat` accepts a question and returns a strict, document-grounded response.
+
+## Limitations & Next Steps
+
+- Prompt injection mitigation uses XML `<context>` tagging as defense-in-depth; not a sole security boundary.
+- No user management or role-based access control; a single API key secures all endpoints.
+- CORS is disabled by default; configure `CORS_ORIGINS` in `.env` for browser-based frontends.
+
+## License / Rights
+
+All rights reserved.
+
+No secrets or `.env` files are committed.

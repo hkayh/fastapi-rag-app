@@ -5,9 +5,9 @@ Implements factual, document-grounded question answering (RAG-lite).
 
 from sqlalchemy.orm import Session
 
-from agent_lab.models.document import Document
-from agent_lab.core.llm import LLMClient
-from agent_lab.schemas.chat import ChatUsage, DocumentChatRequest, DocumentChatResponse
+from rag_app.models.document import Document
+from rag_app.core.llm import LLMClient
+from rag_app.schemas.chat import ChatUsage, DocumentChatRequest, DocumentChatResponse
 
 
 class DocumentNotFoundError(Exception):
@@ -22,12 +22,18 @@ class DocumentChatService:
         self.llm_client = llm_client
 
     def _get_document(self, document_id: int) -> Document:
+        """Fetch a document by ID, raising if it does not exist."""
         document = self.db.query(Document).filter(Document.id == document_id).first()
         if not document:
             raise DocumentNotFoundError(f"Document with ID {document_id} not found.")
         return document
 
     def _build_prompts(self, context_text: str, question: str) -> tuple[str, str]:
+        """Build system/user prompts that constrain the LLM to the document context.
+
+        XML tags wrap the document text to guard against prompt injection from
+        untrusted document content.
+        """
         # XML tags (<context>) protect against prompt injection from untrusted document content
         system_prompt = (
             "You are a strict, factual assistant.\n"

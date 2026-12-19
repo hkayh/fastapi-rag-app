@@ -1,7 +1,11 @@
+"""Pydantic schemas for chat request/response payloads."""
+
 from pydantic import BaseModel, Field
 
 
 class ChatRequest(BaseModel):
+    """Request payload for a free-form chat message."""
+
     message: str = Field(
         ...,
         min_length=1,
@@ -11,6 +15,8 @@ class ChatRequest(BaseModel):
 
 
 class ChatResponse(BaseModel):
+    """Response payload containing the assistant's reply."""
+
     reply: str
 
 

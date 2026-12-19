@@ -1,5 +1,5 @@
 [project]
-name = "agent-lab"
+name = "rag-app"
 version = "0.1.0"
 description = "Add your description here"
 readme = "README.md"
@@ -9,17 +9,26 @@ authors = [
 requires-python = ">=3.14"
 dependencies = [
     "asyncpg>=0.32.0",
+    "bs4>=0.0.2",
+    "deepagents>=0.7.53",
     "fastapi[standard]>=0.165.0",
+    "langchain-community>=0.4.2",
+    "langchain-core>=1.9.5",
+    "langchain-openai>=1.8.10",
+    "langchain-text-splitters>=1.2.0",
+    "langchain[openai]>=1.7.0",
+    "numpy>=2.5.5",
     "openai>=3.60.0",
     "pydantic-settings>=2.16.3",
     "pypdf>=7.4.0",
     "python-multipart>=0.0.34",
+    "requests>=2.34.2",
     "sqlalchemy[asyncio]>=2.1.9",
     "uvicorn[standard]>=0.55.0",
 ]
 
 [project.scripts]
-agent-lab = "agent_lab:main"
+rag-app = "rag_app.main:main"
 
 [build-system]
 requires = ["uv_build>=0.13.8,<0.14.0"]
@@ -31,10 +40,10 @@ members = [
 ]
 
 [tool.uv.sources]
-agent-lab = { workspace = true }
+rag-app = { workspace = true }
 
 [dependency-groups]
 dev = [
-    "agent-lab",
+    "rag-app",
 ]
 

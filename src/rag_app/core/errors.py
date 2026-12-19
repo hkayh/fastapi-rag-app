@@ -1,3 +1,6 @@
+"""Domain exceptions for LLM failures."""
+
+
 class LLMError(Exception):
     """Base domain exception for LLM failures."""
 
