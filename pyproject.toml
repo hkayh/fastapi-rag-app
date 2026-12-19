@@ -1,11 +1,9 @@
 [project]
 name = "rag-app"
 version = "0.1.0"
-description = "Add your description here"
+description = "FastAPI + SQLAlchemy RAG service: ingest .txt/.md/.pdf documents, extract text, and answer questions grounded in document content."
 readme = "README.md"
-authors = [
-    { email = "predomeister@gmail.com" }
-]
+
 requires-python = ">=3.14"
 dependencies = [
     "asyncpg>=0.32.0",
