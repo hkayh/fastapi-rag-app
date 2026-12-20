@@ -111,8 +111,5 @@ All routes are prefixed with `/api/v1`.
 - No user management or role-based access control; a single API key secures all endpoints.
 - CORS is disabled by default; configure `CORS_ORIGINS` in `.env` for browser-based frontends.
 
-## License / Rights
-
-All rights reserved.
-
-No secrets or `.env` files are committed.
+## License
+All rights reserved. This repository is published for portfolio and viewing purposes only; commercial use or redistribution without permission is not allowed.
