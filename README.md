@@ -10,7 +10,8 @@ fastapi-rag-app/
 ├── src/
 │   └── rag_app/
 │       ├── __init__.py
-│       ├── main.py         # FastAPI app factory, lifespan, CORS, uvicorn entry point
+│       ├── logger.py       # Centralized logging configuration and logger helper
+│       ├── main.py         # FastAPI app factory, lifespan, logging middleware, CORS, uvicorn entry point
 │       ├── api/
 │       │   ├── auth.py     # API-key authentication dependency
 │       │   ├── deps.py     # DB session, LLM client, service dependencies
@@ -68,12 +69,16 @@ Copy `.env.example` to `.env` and set the following:
 
 | Variable | Required | Description |
 |----------|----------|-------------|
+| `ENVIRONMENT` | No | `development`, `test`, or `production` (default: `development`). Production requires `API_KEY`. |
 | `API_KEY` | Optional (required in production) | Secret key protecting all API endpoints. Send via `Authorization: Bearer <key>` or `X-API-Key` header. |
 | `CORS_ORIGINS` | Optional | JSON array of allowed CORS origins, e.g. `["https://my-app.example.com"]`. `[]` blocks all cross-origin requests. |
 | `OPENAI_API_KEY` | Yes | LLM provider API key. |
-| `base_url` | Yes | LLM provider base URL (e.g., OpenRouter, OpenAI). |
+| `BASE_URL` | Yes | LLM provider base URL (e.g., OpenRouter, OpenAI). Legacy lowercase `base_url` is also accepted. |
 | `OPENAI_MODEL` | No | Model identifier (default: `openrouter/free`). |
 | `OPENAI_TIMEOUT_SECONDS` | No | Request timeout in seconds (default: `30`). |
+| `LOG_LEVEL` | No | Application log level (default: `INFO`). |
+| `DATABASE_URL` | No | SQLAlchemy database URL; defaults to an absolute SQLite path under the repo root. |
+| `HOST` / `PORT` | No | Uvicorn bind address (defaults: `0.0.0.0` / `8000`). |
 
 **No secrets or `.env` files are committed to this repository.** `.env` is listed in `.gitignore`.
 

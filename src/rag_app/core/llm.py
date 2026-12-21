@@ -3,11 +3,13 @@
 Manages the OpenAI SDK instance and maps provider exceptions to domain errors.
 """
 
-from typing import Any, Tuple
 from openai import APIConnectionError, APIStatusError, APITimeoutError, OpenAI
 
 from rag_app.core.config import Settings
 from rag_app.core.errors import LLMProviderError, LLMTimeoutError
+from rag_app.logger import get_logger
+
+logger = get_logger(__name__)
 
 
 class LLMClient:
@@ -17,7 +19,7 @@ class LLMClient:
         self.model = settings.OPENAI_MODEL
         self._client = OpenAI(
             api_key=settings.OPENAI_API_KEY.get_secret_value(),
-            base_url=settings.base_url.get_secret_value(),
+            base_url=settings.BASE_URL.get_secret_value(),
             timeout=settings.OPENAI_TIMEOUT_SECONDS,
         )
 
@@ -27,11 +29,11 @@ class LLMClient:
         user_prompt: str,
         temperature: float = 0.7,
         max_tokens: int = 1000,
-    ) -> Tuple[str, dict[str, int]]:
+    ) -> tuple[str, dict[str, int]]:
         """Execute a completion call against the provider.
 
         Returns:
-            Tuple[str, dict]: (completion_text, usage_metrics)
+            tuple[str, dict]: (completion_text, usage_metrics)
 
         Raises:
             LLMTimeoutError: When provider call exceeds configured timeout.
@@ -59,13 +61,14 @@ class LLMClient:
             return content, usage
 
         except APITimeoutError as exc:
+            logger.warning("LLM request timed out: %s", exc)
             raise LLMTimeoutError("LLM request timed out.") from exc
         except (APIConnectionError, APIStatusError) as exc:
-            raise LLMProviderError(f"LLM provider error: {exc}") from exc
+            logger.error("LLM provider error: %s", exc)
+            raise LLMProviderError("LLM provider error") from exc
         except Exception as exc:
-            raise LLMProviderError(
-                f"Unexpected error communicating with LLM: {exc}"
-            ) from exc
+            logger.exception("Unexpected error communicating with LLM")
+            raise LLMProviderError("LLM provider error") from exc
 
     def close(self) -> None:
         """Close the OpenAI HTTP client during FastAPI shutdown."""

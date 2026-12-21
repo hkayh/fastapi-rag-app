@@ -39,4 +39,5 @@ def create_document(
     return DocumentResponse(
         id=document.id,
         title=document.title,
+        content=document.content,
     )

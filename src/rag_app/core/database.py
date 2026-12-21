@@ -3,16 +3,23 @@
 from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
+from rag_app.core.config import settings
+
 
 class Base(DeclarativeBase):
     """Declarative base for SQLAlchemy models (currently Document)."""
+
     pass
 
 
+_IS_SQLITE = settings.DATABASE_URL.startswith("sqlite")
+
 # check_same_thread=False allows SQLite use across FastAPI request threads.
+_connect_args = {"check_same_thread": False} if _IS_SQLITE else {}
 engine = create_engine(
-    "sqlite:///./documents.db",
-    connect_args={"check_same_thread": False},
+    settings.DATABASE_URL,
+    connect_args=_connect_args,
+    pool_pre_ping=True,
 )
 
 SessionLocal = sessionmaker(bind=engine)
@@ -20,5 +27,11 @@ SessionLocal = sessionmaker(bind=engine)
 
 def get_db():
     """Yield a transactional SQLAlchemy session per request, closing it afterward."""
-    with SessionLocal() as session:
+    session = SessionLocal()
+    try:
         yield session
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()

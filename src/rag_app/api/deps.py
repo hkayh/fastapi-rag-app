@@ -1,22 +1,19 @@
 """FastAPI dependency-injection providers."""
 
-from typing import Generator
 from fastapi import Depends, Request
 from sqlalchemy.orm import Session
 
-from rag_app.core.database import SessionLocal
+from rag_app.core.database import get_db
 from rag_app.core.llm import LLMClient
 from rag_app.services.chat import ChatService
 from rag_app.services.document_chat import DocumentChatService
 
-
-def get_db() -> Generator[Session, None, None]:
-    """Yield a transactional database session per request."""
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
+__all__ = [
+    "get_db",
+    "get_llm_client",
+    "get_chat_service",
+    "get_document_chat_service",
+]
 
 
 def get_llm_client(request: Request) -> LLMClient:

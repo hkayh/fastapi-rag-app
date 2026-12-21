@@ -52,7 +52,7 @@ def get_document(document_id: int, db: Session = Depends(get_db)):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Document not found"
         )
-    return doc
+    return DocumentResponse(id=doc.id, title=doc.title, content=doc.content)
 
 
 @router.post(

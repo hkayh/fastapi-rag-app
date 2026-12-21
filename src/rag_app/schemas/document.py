@@ -1,8 +1,8 @@
 """Pydantic schemas for document create and response payloads."""
 
-from uuid import UUID
-
 from pydantic import BaseModel, ConfigDict, Field
+
+MAX_DOCUMENT_CONTENT_LENGTH = 5 * 1024 * 1024
 
 
 class DocumentCreate(BaseModel):
@@ -11,7 +11,7 @@ class DocumentCreate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     title: str = Field(min_length=1, max_length=200)
-    content: str = Field(min_length=1)
+    content: str = Field(min_length=1, max_length=MAX_DOCUMENT_CONTENT_LENGTH)
 
 
 class DocumentResponse(BaseModel):
@@ -19,3 +19,4 @@ class DocumentResponse(BaseModel):
 
     id: int
     title: str
+    content: str

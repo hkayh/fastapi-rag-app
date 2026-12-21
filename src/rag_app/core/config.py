@@ -1,27 +1,56 @@
 """Application settings loaded from environment variables via pydantic-settings."""
 
-from pydantic import SecretStr
+from pathlib import Path
+from typing import Literal
+
+from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from pathlib import Path
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+
+LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+Environment = Literal["development", "production", "test"]
 
 
 class Settings(BaseSettings):
     """Runtime configuration; values are read from the repo-root .env file."""
 
     PROJECT_NAME: str = "Document Assistant"
+    ENVIRONMENT: Environment = "development"
     API_KEY: SecretStr | None = None
-    CORS_ORIGINS: list[str] = []
-    OPENAI_API_KEY: SecretStr | None = None
-    base_url: SecretStr
+    CORS_ORIGINS: list[str] = Field(default_factory=list)
+    OPENAI_API_KEY: SecretStr
+    BASE_URL: SecretStr = Field(
+        validation_alias=AliasChoices("BASE_URL", "base_url")
+    )
     OPENAI_MODEL: str = "openrouter/free"
     OPENAI_TIMEOUT_SECONDS: float = 30.0
+    LOG_LEVEL: LogLevel = "INFO"
+    DATABASE_URL: str = f"sqlite:///{_REPO_ROOT / 'documents.db'}"
+    HOST: str = "0.0.0.0"
+    PORT: int = 8000
+
     model_config = SettingsConfigDict(
         # parents[3] resolves to the repository root where .env lives
-        env_file=Path(__file__).resolve().parents[3] / ".env",
+        env_file=_REPO_ROOT / ".env",
         env_file_encoding="utf-8",
         extra="ignore",
+        populate_by_name=True,
     )
+
+    @field_validator("LOG_LEVEL", mode="before")
+    @classmethod
+    def _normalize_log_level(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip().upper()
+        return value
+
+    @field_validator("ENVIRONMENT", mode="before")
+    @classmethod
+    def _normalize_environment(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip().lower()
+        return value
 
 
 settings = Settings()

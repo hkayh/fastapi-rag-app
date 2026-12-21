@@ -15,7 +15,9 @@ from fastapi import Depends, Header, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from rag_app.core.config import settings
+from rag_app.logger import get_logger
 
+logger = get_logger(__name__)
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
@@ -34,8 +36,8 @@ def get_api_key(
     if settings.API_KEY is None:
         return None
 
-    expected = settings.API_KEY.get_secret_value()
-
+    expected_key = settings.API_KEY.get_secret_value()
+    expected_key_bytes = expected_key.encode("utf-8")
     # Collect candidate keys from both supported header styles.
     candidates: list[str] = []
     if auth is not None and auth.credentials:
@@ -44,6 +46,7 @@ def get_api_key(
         candidates.append(x_api_key)
 
     if not candidates:
+        logger.warning("Authentication failed: missing API key")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Missing API key",
@@ -51,11 +54,15 @@ def get_api_key(
         )
 
     # Constant-time comparison to prevent timing attacks.
-    if not any(hmac.compare_digest(candidate, expected) for candidate in candidates):
+    if not any(
+        hmac.compare_digest(candidate.encode("utf-8"), expected_key_bytes)
+        for candidate in candidates
+    ):
+        logger.warning("Authentication failed: invalid API key")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid API key",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    return expected
+    return expected_key

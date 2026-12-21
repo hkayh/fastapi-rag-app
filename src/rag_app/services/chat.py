@@ -2,10 +2,7 @@
 
 from rag_app.core.llm import LLMClient
 
-DEFAULT_SYSTEM_INSTRUCTION = (
-    "You are a helpful and concise Document Assistant. "
-    "Provide clear, accurate, and objective answers."
-)
+DEFAULT_SYSTEM_INSTRUCTION = "You are a helpful, concise AI assistant."
 
 
 class ChatService:
@@ -16,9 +13,8 @@ class ChatService:
 
     def send_message(self, message: str) -> str:
         """Send a message to the LLM and return the textual reply."""
-        system_prompt = "You are a helpful, concise AI assistant."
         reply_content, _ = self._llm_client.generate_completion(
-            system_prompt=system_prompt,
+            system_prompt=DEFAULT_SYSTEM_INSTRUCTION,
             user_prompt=message,
         )
         return reply_content
