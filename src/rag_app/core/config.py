@@ -6,6 +6,8 @@ from typing import Literal
 from pydantic import AliasChoices, Field, SecretStr, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from rag_app.core.context_budget import max_document_content_chars
+
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 
 DEFAULT_DATABASE_PATH = _REPO_ROOT / "documents.db"
@@ -68,6 +70,24 @@ class Settings(BaseSettings):
     def _normalize_environment(cls, value: object) -> object:
         if isinstance(value, str):
             return value.strip().lower()
+        return value
+
+    @field_validator("MODEL_CONTEXT_WINDOW_TOKENS")
+    @classmethod
+    def _require_document_capacity(cls, value: int) -> int:
+        """Reject context windows too small to hold any document content.
+
+        ``max_document_content_chars`` returns zero when the fixed prompt
+        overhead already exhausts the window, meaning document ingestion
+        would be impossible at runtime. A positive-but-tiny window is
+        therefore an invalid configuration even though it satisfies ``gt=0``.
+        """
+        if max_document_content_chars(value) <= 0:
+            raise ValueError(
+                "MODEL_CONTEXT_WINDOW_TOKENS is too small to store any "
+                "document content; increase it or reduce the fixed prompt "
+                "budget."
+            )
         return value
 
 

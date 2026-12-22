@@ -536,6 +536,31 @@ def test_settings_rejects_invalid_context_window(monkeypatch):
             )
 
 
+def test_settings_rejects_context_window_without_document_capacity(monkeypatch):
+    """A window too small for any document content must fail config load."""
+    _clear_config_environment(monkeypatch)
+
+    with pytest.raises(ValidationError):
+        Settings(
+            _env_file=None,
+            BASE_URL="https://provider.example/v1",
+            OPENAI_API_KEY="sk-test",
+            MODEL_CONTEXT_WINDOW_TOKENS=4096,
+        )
+
+
+def test_settings_accepts_default_context_window(monkeypatch):
+    _clear_config_environment(monkeypatch)
+
+    config = Settings(
+        _env_file=None,
+        BASE_URL="https://provider.example/v1",
+        OPENAI_API_KEY="sk-test",
+    )
+
+    assert config.MODEL_CONTEXT_WINDOW_TOKENS == 128_000
+
+
 def test_settings_rejects_invalid_log_level(monkeypatch):
     _clear_config_environment(monkeypatch)
 
