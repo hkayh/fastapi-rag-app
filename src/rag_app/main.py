@@ -28,12 +28,16 @@ def create_app(app_settings: Settings) -> FastAPI:
     async def lifespan(app: FastAPI):
         """Initialize configuration, LLM client, and tables on startup."""
         configure_logging(app_settings.LOG_LEVEL)
-        if app_settings.ENVIRONMENT == "production" and app_settings.API_KEY is None:
+        api_key = app_settings.API_KEY
+        api_key_configured = (
+            api_key is not None and bool(api_key.get_secret_value().strip())
+        )
+        if app_settings.ENVIRONMENT == "production" and not api_key_configured:
             app.state.engine.dispose()
             raise RuntimeError(
-                "API_KEY must be configured when ENVIRONMENT=production"
+                "API_KEY must be a non-empty value when ENVIRONMENT=production"
             )
-        if app_settings.API_KEY is None:
+        if not api_key_configured:
             logger.warning(
                 "API_KEY is not configured; authentication is disabled in %s mode",
                 app_settings.ENVIRONMENT,

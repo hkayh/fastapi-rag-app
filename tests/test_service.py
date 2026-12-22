@@ -10,7 +10,7 @@ import httpx
 import openai
 import pytest
 from fastapi.testclient import TestClient
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 from pypdf import PdfWriter
 from sqlalchemy import create_engine, inspect, text
 
@@ -609,6 +609,58 @@ def test_llm_client_malformed_response_maps_to_provider_error(stub_llm_client):
         stub_llm_client.generate_completion("sys", "user")
 
 
+@pytest.mark.parametrize(
+    ("make_error", "domain_error", "expected_log"),
+    [
+        (
+            lambda request: type(
+                "SensitiveTimeoutError",
+                (openai.APITimeoutError,),
+                {"__str__": lambda self: "PRIVATE-DOCUMENT-CONTENT sk-secret-token"},
+            )(request=request),
+            LLMTimeoutError,
+            "LLM request timed out (SensitiveTimeoutError)",
+        ),
+        (
+            lambda request: type(
+                "SensitiveStatusError",
+                (openai.APIStatusError,),
+                {"__str__": lambda self: "PRIVATE-DOCUMENT-CONTENT sk-secret-token"},
+            )(
+                "ignored",
+                response=httpx.Response(429, request=request),
+                body=None,
+            ),
+            LLMProviderError,
+            "LLM provider error (SensitiveStatusError, status=429)",
+        ),
+        (
+            lambda request: RuntimeError("PRIVATE-DOCUMENT-CONTENT sk-secret-token"),
+            LLMProviderError,
+            "Unexpected error communicating with LLM (RuntimeError)",
+        ),
+    ],
+)
+def test_llm_client_error_logs_redact_provider_details(
+    stub_llm_client, make_error, domain_error, expected_log
+):
+    request = httpx.Request("POST", "https://llm.example/v1/chat/completions")
+    stub_llm_client._client.completions.result = make_error(request)
+    stream = io.StringIO()
+    try:
+        configure_logging("DEBUG", stream=stream, force=True)
+        with pytest.raises(domain_error):
+            stub_llm_client.generate_completion("sys", "user")
+        logged_output = stream.getvalue()
+    finally:
+        configure_logging("INFO", force=True)
+
+    assert expected_log in logged_output
+    assert "PRIVATE-DOCUMENT-CONTENT" not in logged_output
+    assert "sk-secret-token" not in logged_output
+    assert "Traceback" not in logged_output
+
+
 # ---------------------------------------------------------------------------
 # Application lifespan reliability
 # ---------------------------------------------------------------------------
@@ -710,6 +762,18 @@ def test_lifespan_refuses_production_without_api_key(monkeypatch):
 
     monkeypatch.setattr(settings, "ENVIRONMENT", "production")
     monkeypatch.setattr(settings, "API_KEY", None)
+
+    with pytest.raises(RuntimeError, match="API_KEY"):
+        with TestClient(main_module.app):
+            pass
+
+
+@pytest.mark.parametrize("api_key", [SecretStr(""), SecretStr("   ")])
+def test_lifespan_refuses_production_with_blank_api_key(monkeypatch, api_key):
+    import rag_app.main as main_module
+
+    monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+    monkeypatch.setattr(settings, "API_KEY", api_key)
 
     with pytest.raises(RuntimeError, match="API_KEY"):
         with TestClient(main_module.app):

@@ -61,13 +61,21 @@ class LLMClient:
             return content, usage
 
         except APITimeoutError as exc:
-            logger.warning("LLM request timed out: %s", exc)
+            logger.warning("LLM request timed out (%s)", type(exc).__name__)
             raise LLMTimeoutError("LLM request timed out.") from exc
         except (APIConnectionError, APIStatusError) as exc:
-            logger.error("LLM provider error: %s", exc)
+            status_code = exc.status_code if isinstance(exc, APIStatusError) else None
+            logger.error(
+                "LLM provider error (%s, status=%s)",
+                type(exc).__name__,
+                status_code,
+            )
             raise LLMProviderError("LLM provider error") from exc
         except Exception as exc:
-            logger.exception("Unexpected error communicating with LLM")
+            logger.error(
+                "Unexpected error communicating with LLM (%s)",
+                type(exc).__name__,
+            )
             raise LLMProviderError("LLM provider error") from exc
 
     def close(self) -> None:

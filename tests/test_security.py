@@ -468,6 +468,49 @@ def test_settings_requires_openai_api_key(monkeypatch):
     )
 
 
+@pytest.mark.parametrize("field", ["API_KEY", "OPENAI_API_KEY", "BASE_URL"])
+@pytest.mark.parametrize("blank", ["", "   ", "\t\n"])
+def test_settings_rejects_blank_secret_values(monkeypatch, field, blank):
+    _clear_config_environment(monkeypatch)
+    values = {
+        "_env_file": None,
+        "OPENAI_API_KEY": "sk-test",
+        "BASE_URL": "https://provider.example/v1",
+    }
+    values[field] = blank
+
+    with pytest.raises(ValidationError) as exc_info:
+        Settings(**values)
+
+    assert any(error["loc"] == (field,) for error in exc_info.value.errors())
+
+
+@pytest.mark.parametrize(
+    ("env_line", "field"),
+    [
+        ("OPENAI_API_KEY=", "OPENAI_API_KEY"),
+        ("API_KEY=", "API_KEY"),
+        ("BASE_URL=   ", "BASE_URL"),
+    ],
+)
+def test_settings_rejects_blank_values_from_env_file(
+    monkeypatch, tmp_path, env_line, field
+):
+    _clear_config_environment(monkeypatch)
+    env_file = tmp_path / "blank.env"
+    defaults = {
+        "OPENAI_API_KEY": "OPENAI_API_KEY=sk-test",
+        "BASE_URL": "BASE_URL=https://provider.example/v1",
+    }
+    defaults[field] = env_line
+    env_file.write_text("\n".join(defaults.values()), encoding="utf-8")
+
+    with pytest.raises(ValidationError) as exc_info:
+        Settings(_env_file=env_file)
+
+    assert any(error["loc"] == (field,) for error in exc_info.value.errors())
+
+
 def test_settings_accepts_legacy_lowercase_base_url(monkeypatch):
     _clear_config_environment(monkeypatch)
 
