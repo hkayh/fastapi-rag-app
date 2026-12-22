@@ -173,6 +173,24 @@ def test_get_document_with_invalid_id_returns_422(client, document_id):
     assert response.status_code == 422
 
 
+@pytest.mark.parametrize("document_id", [0, -1, 2**63, 10**20])
+def test_get_document_with_out_of_range_id_returns_422(client, document_id):
+    response = client.get(f"/api/v1/documents/{document_id}")
+
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize("document_id", [0, -1, 2**63, 10**20])
+def test_document_chat_with_out_of_range_id_returns_422(client, document_id, fake_llm):
+    response = client.post(
+        f"/api/v1/documents/{document_id}/chat",
+        json={"question": "What does it say?"},
+    )
+
+    assert response.status_code == 422
+    assert fake_llm.calls == []
+
+
 def test_document_chat_returns_grounded_answer_and_usage(
     client, add_document, fake_llm
 ):

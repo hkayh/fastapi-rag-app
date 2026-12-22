@@ -1,6 +1,8 @@
 """Document API endpoints: create, fetch, and chat with documents."""
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Path, status
 from rag_app.api.auth import get_api_key
 from sqlalchemy.orm import Session
 
@@ -22,6 +24,11 @@ router = APIRouter(
     tags=["Documents"],
     dependencies=[Depends(get_api_key)],
 )
+
+DocumentId = Annotated[
+    int,
+    Path(ge=1, le=2**63 - 1, title="Document ID"),
+]
 
 
 @router.post("", response_model=DocumentResponse, status_code=status.HTTP_201_CREATED)
@@ -56,7 +63,7 @@ def register_document(
 
 
 @router.get("/{document_id}", response_model=DocumentResponse)
-def get_document(document_id: int, db: Session = Depends(get_db)):
+def get_document(document_id: DocumentId, db: Session = Depends(get_db)):
     """Retrieve a document by ID.
 
     Args:
@@ -83,7 +90,7 @@ def get_document(document_id: int, db: Session = Depends(get_db)):
     status_code=status.HTTP_200_OK,
 )
 def chat_with_document(
-    document_id: int,
+    document_id: DocumentId,
     request: DocumentChatRequest,
     service: DocumentChatService = Depends(get_document_chat_service),
 ):
