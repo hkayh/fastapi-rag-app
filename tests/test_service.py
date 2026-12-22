@@ -29,7 +29,7 @@ from rag_app.core.context_budget import (
     prompt_fits_context,
     prompt_token_upper_bound,
 )
-from rag_app.core.database import find_legacy_default_database
+from rag_app.core.database import Base, find_legacy_default_database
 from rag_app.core.errors import (
     LLMProviderError,
     LLMTimeoutError,
@@ -87,6 +87,60 @@ def test_create_document_rolls_back_and_propagates_on_commit_failure():
     db.add.assert_called_once()
     db.rollback.assert_called_once()
     db.refresh.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# Database error handling
+# ---------------------------------------------------------------------------
+
+
+def test_create_db_engine_hides_bound_parameters(monkeypatch):
+    """create_db_engine must pass hide_parameters so errors never leak bound values."""
+    import rag_app.core.database as database_module
+
+    captured: dict[str, object] = {}
+
+    def fake_create_engine(url, **kwargs):
+        captured["kwargs"] = kwargs
+        return MagicMock()
+
+    monkeypatch.setattr(database_module, "create_engine", fake_create_engine)
+
+    database_module.create_db_engine("sqlite:///:memory:")
+
+    assert captured["kwargs"]["hide_parameters"] is True
+
+
+def test_database_error_redacts_bound_document_content(tmp_path):
+    """A real SQLAlchemy write error must not embed bound document content.
+
+    With ``hide_parameters=True``, SQLAlchemy redacts bound parameters from the
+    string representation of statement errors, so private document content bound
+    to a failed INSERT never reaches logs or exception messages.
+    """
+    from rag_app.core.database import create_db_engine
+
+    private_content = "PRIVATE-DOCUMENT-CONTENT sk-secret-token"
+    engine = create_db_engine(f"sqlite:///{tmp_path / 'redact.db'}")
+    Base.metadata.create_all(bind=engine)
+    try:
+        with engine.begin() as connection:
+            try:
+                # title is NOT NULL, so this insert fails with the private
+                # content bound as a parameter.
+                connection.execute(
+                    text(
+                        "INSERT INTO documents (title, content) VALUES (:t, :c)"
+                    ),
+                    {"t": None, "c": private_content},
+                )
+            except Exception as exc:
+                assert private_content not in str(exc)
+                assert private_content not in repr(exc)
+                return
+        raise AssertionError("expected a SQLAlchemy error for NULL title")
+    finally:
+        engine.dispose()
 
 
 def test_create_document_rejects_content_over_context_budget_without_writing(
