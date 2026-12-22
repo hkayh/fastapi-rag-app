@@ -6,13 +6,19 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from sqlalchemy.orm import Session
 
 from rag_app.api.auth import get_api_key
-from rag_app.api.deps import get_db
+from rag_app.api.deps import get_db, get_settings
+from rag_app.core.config import Settings
+from rag_app.core.context_budget import (
+    content_fits_context,
+    max_document_content_chars,
+)
 from rag_app.logger import get_logger
 from rag_app.models.document import Document
 from rag_app.schemas.document import (
     MAX_DOCUMENT_CONTENT_LENGTH,
     DocumentResponse,
 )
+from rag_app.services.document import CONTEXT_LIMIT_DETAIL
 from rag_app.services.text_extractor import TextExtractionError, TextExtractorService
 
 router = APIRouter(
@@ -21,8 +27,11 @@ router = APIRouter(
     dependencies=[Depends(get_api_key)],
 )
 
-# 5 MB upload cap; files are read in chunks so oversized uploads are rejected early.
+# Request-level guard rejects oversized bodies before multipart form parsing.
+# The file cap itself is enforced exactly by _read_limited; the extra budget
+# covers multipart boundaries and part headers for a legitimate max-size file.
 MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024
+MAX_UPLOAD_REQUEST_BYTES = MAX_FILE_SIZE_BYTES + 64 * 1024
 UPLOAD_CHUNK_SIZE = 64 * 1024
 ALLOWED_EXTENSIONS = {"txt", "md", "pdf"}
 SUPPORTED_FORMATS_MESSAGE = "Supported: .txt, .md, .pdf"
@@ -70,12 +79,12 @@ def sanitize_filename(filename: str) -> str:
     return sanitized or "uploaded_document"
 
 
-async def _read_limited(file: UploadFile, max_bytes: int) -> bytes:
+def _read_limited(file: UploadFile, max_bytes: int) -> bytes:
     """Read an upload in chunks and abort as soon as it exceeds max_bytes."""
     chunks: list[bytes] = []
     total = 0
     while True:
-        chunk = await file.read(UPLOAD_CHUNK_SIZE)
+        chunk = file.file.read(UPLOAD_CHUNK_SIZE)
         if not chunk:
             break
         total += len(chunk)
@@ -96,16 +105,19 @@ async def _read_limited(file: UploadFile, max_bytes: int) -> bytes:
     response_model=DocumentResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Upload a file (.txt, .md, .pdf) and save extracted content",
+    max_body_size=MAX_UPLOAD_REQUEST_BYTES,
 )
-async def upload_document(
+def upload_document(
     file: UploadFile = File(..., description="The document file to upload"),
     db: Session = Depends(get_db),
+    app_settings: Settings = Depends(get_settings),
 ):
     """Upload a file, extract its text, and persist it as a document.
 
     Args:
         file: The uploaded document file.
         db: Database session dependency.
+        app_settings: Application settings for the request.
 
     Returns:
         The created document with extracted content.
@@ -113,7 +125,7 @@ async def upload_document(
     Raises:
         HTTPException 413: If the file exceeds the 5 MB size limit.
         HTTPException 400: If the file is empty.
-        HTTPException 422: If the file type is unsupported or text extraction fails.
+        HTTPException 422: If extraction fails or content exceeds size limits.
     """
     filename = sanitize_filename(file.filename or "uploaded_document")
     extension = _extension_of(filename)
@@ -126,16 +138,23 @@ async def upload_document(
             ),
         )
 
-    file_bytes = await _read_limited(file, MAX_FILE_SIZE_BYTES)
+    file_bytes = _read_limited(file, MAX_FILE_SIZE_BYTES)
     if len(file_bytes) == 0:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="The uploaded file is completely empty.",
         )
 
+    context_window_tokens = app_settings.MODEL_CONTEXT_WINDOW_TOKENS
+    max_extract_chars = min(
+        MAX_DOCUMENT_CONTENT_LENGTH,
+        max_document_content_chars(context_window_tokens),
+    )
     try:
         extracted_content = TextExtractorService.extract_text(
-            filename=filename, file_bytes=file_bytes
+            filename=filename,
+            file_bytes=file_bytes,
+            max_chars=max_extract_chars,
         )
     except TextExtractionError as exc:
         raise HTTPException(
@@ -146,6 +165,11 @@ async def upload_document(
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Extracted document content exceeds the maximum allowed length.",
+        )
+    if not content_fits_context(extracted_content, context_window_tokens):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=CONTEXT_LIMIT_DETAIL,
         )
 
     new_doc = Document(

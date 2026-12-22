@@ -12,11 +12,23 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from pypdf import PdfWriter
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import create_engine, inspect, text
 
 import rag_app.core.llm as llm_module
 from rag_app.core.config import Settings, settings
-from rag_app.core.errors import LLMProviderError, LLMTimeoutError
+from rag_app.core.context_budget import (
+    DOCUMENT_CHAT_MAX_OUTPUT_TOKENS,
+    build_document_prompts,
+    content_fits_context,
+    max_document_content_chars,
+    prompt_fits_context,
+    prompt_token_upper_bound,
+)
+from rag_app.core.errors import (
+    LLMProviderError,
+    LLMTimeoutError,
+    PromptContextLimitError,
+)
 from rag_app.core.llm import LLMClient
 from rag_app.models.document import Document
 from rag_app.schemas.chat import DocumentChatRequest
@@ -25,7 +37,7 @@ from rag_app.schemas.document import (
     DocumentCreate,
 )
 from rag_app.services.chat import ChatService
-from rag_app.services.document import create_document
+from rag_app.services.document import CONTEXT_LIMIT_DETAIL, create_document
 from rag_app.services.document_chat import (
     DocumentChatService,
     DocumentNotFoundError,
@@ -71,6 +83,17 @@ def test_create_document_rolls_back_and_propagates_on_commit_failure():
     db.refresh.assert_not_called()
 
 
+def test_create_document_rejects_content_over_context_budget_without_writing(
+    db_session,
+):
+    payload = DocumentCreate(title="Contract", content="x" * 3000)
+
+    with pytest.raises(PromptContextLimitError, match=CONTEXT_LIMIT_DETAIL):
+        create_document(payload, db_session, context_window_tokens=6000)
+
+    assert db_session.query(Document).count() == 0
+
+
 def test_document_create_schema_rejects_invalid_payloads():
     invalid_payloads = [
         {"title": "", "content": "body"},
@@ -98,6 +121,39 @@ def test_document_create_schema_rejects_oversized_content():
             title="title",
             content="x" * (MAX_DOCUMENT_CONTENT_LENGTH + 1),
         )
+
+
+# ---------------------------------------------------------------------------
+# Context budget
+# ---------------------------------------------------------------------------
+
+
+def test_prompt_budget_uses_conservative_utf8_byte_bound_and_reserves_output():
+    system_prompt, user_prompt = build_document_prompts("café", "why?")
+    prompt_bytes = len(system_prompt.encode("utf-8")) + len(user_prompt.encode("utf-8"))
+
+    assert prompt_token_upper_bound(system_prompt, user_prompt) == prompt_bytes
+    assert prompt_bytes > len(system_prompt) + len(user_prompt)
+
+    exact_window = prompt_bytes + DOCUMENT_CHAT_MAX_OUTPUT_TOKENS
+    assert prompt_fits_context(system_prompt, user_prompt, exact_window)
+    assert not prompt_fits_context(system_prompt, user_prompt, exact_window - 1)
+
+
+def test_content_fits_context_accounts_for_worst_case_question_and_escaping():
+    content = "a < b & café " * 50
+    _, worst_case_user_prompt = build_document_prompts(content, "q" * 4000)
+    system_prompt, _ = build_document_prompts("", "")
+    exact_window = (
+        len(system_prompt.encode("utf-8"))
+        + len(worst_case_user_prompt.encode("utf-8"))
+        + DOCUMENT_CHAT_MAX_OUTPUT_TOKENS
+    )
+
+    assert content_fits_context(content, exact_window)
+    assert not content_fits_context(content, exact_window - 1)
+    assert max_document_content_chars(exact_window) >= len(content)
+    assert max_document_content_chars(5000) == 0
 
 
 # ---------------------------------------------------------------------------
@@ -172,6 +228,46 @@ def test_document_chat_missing_document_raises_without_llm_call(db_session, fake
         service.answer_question(999999, DocumentChatRequest(question="Any text here?"))
 
     assert fake_llm.calls == []
+
+
+def test_document_chat_rejects_prompt_exceeding_context_without_llm_call(
+    db_session, add_document, fake_llm
+):
+    document = add_document(content="x" * 5000)
+    service = DocumentChatService(
+        db=db_session,
+        llm_client=fake_llm,
+        context_window_tokens=6000,
+    )
+
+    with pytest.raises(PromptContextLimitError, match=CONTEXT_LIMIT_DETAIL):
+        service.answer_question(
+            document.id, DocumentChatRequest(question="What does it say?")
+        )
+
+    assert fake_llm.calls == []
+
+
+def test_document_chat_releases_db_session_before_llm_call(
+    db_session, add_document, fake_llm, monkeypatch
+):
+    document = add_document(content="Some readable content.")
+    original_generate = fake_llm.generate_completion
+    transactions_during_llm_call: list[bool] = []
+
+    def generate_completion(*args, **kwargs):
+        transactions_during_llm_call.append(db_session.in_transaction())
+        return original_generate(*args, **kwargs)
+
+    monkeypatch.setattr(fake_llm, "generate_completion", generate_completion)
+    service = DocumentChatService(db=db_session, llm_client=fake_llm)
+
+    response = service.answer_question(
+        document.id, DocumentChatRequest(question="What does it say?")
+    )
+
+    assert response.answer == "stub reply"
+    assert transactions_during_llm_call == [False]
 
 
 @pytest.mark.parametrize("content", ["", "   \n\t  "])
@@ -271,6 +367,12 @@ def test_text_extractor_falls_back_to_latin1():
     assert extracted == "café"
 
 
+@pytest.mark.parametrize("filename", ["blank.txt", "blank.md"])
+def test_text_extractor_rejects_whitespace_only_text(filename):
+    with pytest.raises(TextExtractionError, match="no readable text"):
+        TextExtractorService.extract_text(filename, b" \n\t\r\n ")
+
+
 @pytest.mark.parametrize("filename", ["malware.exe", "archive.tar.gz", "README", ""])
 def test_text_extractor_rejects_unsupported_extensions(filename):
     with pytest.raises(TextExtractionError, match="Unsupported file format"):
@@ -283,6 +385,53 @@ def test_text_extractor_reads_multi_page_pdf(pdf_factory):
     extracted = TextExtractorService.extract_text("report.pdf", pdf_bytes)
 
     assert extracted == "First page (USD)\n\nSecond page text"
+
+
+def test_text_extractor_enforces_pdf_content_limit_during_extraction(
+    pdf_factory, monkeypatch
+):
+    expected = "First page\n\nSecond page"
+    pdf_bytes = pdf_factory(["First page", "Second page"])
+    assert (
+        TextExtractorService.extract_text(
+            "report.pdf", pdf_bytes, max_chars=len(expected)
+        )
+        == expected
+    )
+
+    extracted_pages: list[str] = []
+
+    class _FakePage:
+        def __init__(self, text: str) -> None:
+            self.text = text
+
+        def extract_text(self) -> str:
+            extracted_pages.append(self.text)
+            return self.text
+
+    class _FakeReader:
+        def __init__(self, stream) -> None:
+            self.pages = [_FakePage("First"), _FakePage("Second"), _FakePage("Third")]
+
+    monkeypatch.setattr(
+        "rag_app.services.text_extractor.PdfReader",
+        _FakeReader,
+    )
+
+    with pytest.raises(TextExtractionError, match="maximum allowed length"):
+        TextExtractorService.extract_from_pdf(
+            b"ignored",
+            max_chars=len("First\n\nSecond") - 1,
+        )
+
+    assert extracted_pages == ["First", "Second"]
+
+
+def test_text_extractor_rejects_pdf_over_page_limit(pdf_factory):
+    pdf_bytes = pdf_factory(["First page", "Second page", "Third page"])
+
+    with pytest.raises(TextExtractionError, match="page count of 2"):
+        TextExtractorService.extract_text("report.pdf", pdf_bytes, max_pages=2)
 
 
 def test_text_extractor_rejects_pdf_without_readable_text():
@@ -468,9 +617,13 @@ def test_llm_client_malformed_response_maps_to_provider_error(stub_llm_client):
 def test_lifespan_creates_tables_and_closes_llm_on_shutdown(monkeypatch, tmp_path):
     import rag_app.main as main_module
 
-    engine = create_engine(
-        f"sqlite:///{tmp_path / 'lifespan.db'}",
-        connect_args={"check_same_thread": False},
+    db_url = f"sqlite:///{tmp_path / 'lifespan.db'}"
+    app_settings = Settings(
+        _env_file=None,
+        OPENAI_API_KEY="sk-test",
+        BASE_URL="https://provider.example/v1",
+        DATABASE_URL=db_url,
+        LOG_LEVEL="CRITICAL",
     )
     created_clients: list = []
 
@@ -483,19 +636,73 @@ def test_lifespan_creates_tables_and_closes_llm_on_shutdown(monkeypatch, tmp_pat
         def close(self) -> None:
             self.closed = True
 
-    monkeypatch.setattr(main_module, "engine", engine)
     monkeypatch.setattr(main_module, "LLMClient", _LifespanLLM)
+    app = main_module.create_app(app_settings)
     try:
-        with TestClient(main_module.app) as lifecycle_client:
+        with TestClient(app) as lifecycle_client:
             assert lifecycle_client is not None
             assert len(created_clients) == 1
-            assert main_module.app.state.llm_client is created_clients[0]
-            assert inspect(engine).has_table("documents")
+            assert app.state.llm_client is created_clients[0]
+            assert inspect(app.state.engine).has_table("documents")
             assert created_clients[0].closed is False
 
         assert created_clients[0].closed is True
     finally:
-        engine.dispose()
+        app.state.engine.dispose()
+
+
+def test_application_instances_use_their_configured_databases(monkeypatch, tmp_path):
+    import rag_app.main as main_module
+
+    class _NoopLLM:
+        def __init__(self, settings):
+            self.settings = settings
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(main_module, "LLMClient", _NoopLLM)
+
+    def _custom_app(filename: str):
+        app_settings = Settings(
+            _env_file=None,
+            OPENAI_API_KEY="sk-test",
+            BASE_URL="https://provider.example/v1",
+            DATABASE_URL=f"sqlite:///{tmp_path / filename}",
+            LOG_LEVEL="CRITICAL",
+        )
+        return main_module.create_app(app_settings)
+
+    first_app = _custom_app("first.db")
+    second_app = _custom_app("second.db")
+    with TestClient(first_app) as first_client:
+        created = first_client.post(
+            "/api/v1/documents",
+            json={"title": "First", "content": "First content"},
+        )
+        assert created.status_code == 201
+        assert created.json()["id"] == 1
+    with TestClient(second_app) as second_client:
+        assert second_client.get("/api/v1/documents/1").status_code == 404
+        created = second_client.post(
+            "/api/v1/documents",
+            json={"title": "Second", "content": "Second content"},
+        )
+        assert created.status_code == 201
+        assert created.json()["id"] == 1
+
+    for filename, expected_title in (("first.db", "First"), ("second.db", "Second")):
+        engine = create_engine(f"sqlite:///{tmp_path / filename}")
+        try:
+            with engine.connect() as connection:
+                titles = (
+                    connection.execute(text("SELECT title FROM documents"))
+                    .scalars()
+                    .all()
+                )
+            assert titles == [expected_title]
+        finally:
+            engine.dispose()
 
 
 def test_lifespan_refuses_production_without_api_key(monkeypatch):

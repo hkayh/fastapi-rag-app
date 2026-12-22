@@ -10,6 +10,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 Environment = Literal["development", "production", "test"]
+DEFAULT_MODEL_CONTEXT_WINDOW_TOKENS = 128_000
 
 
 class Settings(BaseSettings):
@@ -25,6 +26,9 @@ class Settings(BaseSettings):
     )
     OPENAI_MODEL: str = "openrouter/free"
     OPENAI_TIMEOUT_SECONDS: float = 30.0
+    MODEL_CONTEXT_WINDOW_TOKENS: int = Field(
+        default=DEFAULT_MODEL_CONTEXT_WINDOW_TOKENS, gt=0
+    )
     LOG_LEVEL: LogLevel = "INFO"
     DATABASE_URL: str = f"sqlite:///{_REPO_ROOT / 'documents.db'}"
     HOST: str = "0.0.0.0"

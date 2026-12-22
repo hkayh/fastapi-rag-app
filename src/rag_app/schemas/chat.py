@@ -2,6 +2,8 @@
 
 from pydantic import BaseModel, Field
 
+MAX_DOCUMENT_QUESTION_LENGTH = 1000
+
 
 class ChatRequest(BaseModel):
     """Request payload for a free-form chat message."""
@@ -26,7 +28,7 @@ class DocumentChatRequest(BaseModel):
     question: str = Field(
         ...,
         min_length=3,
-        max_length=1000,
+        max_length=MAX_DOCUMENT_QUESTION_LENGTH,
         description="The question to ask about the document content.",
         examples=["What are the payment milestones defined in the contract?"],
     )

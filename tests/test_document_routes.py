@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import pytest
+from fastapi.testclient import TestClient
 
+from rag_app.core.config import Settings, settings
 from rag_app.core.errors import LLMProviderError, LLMTimeoutError
 from rag_app.models.document import Document
+from rag_app.services.document import CONTEXT_LIMIT_DETAIL
 
 
 def test_register_document_returns_created_document_and_persists_it(client, db_session):
@@ -63,6 +66,81 @@ def test_register_document_strips_whitespace(client):
     body = response.json()
     assert body["title"] == "Trimmed"
     assert body["content"] == "Body text"
+
+
+def test_register_document_rejects_content_over_context_window(
+    client, db_session, monkeypatch
+):
+    monkeypatch.setattr(settings, "MODEL_CONTEXT_WINDOW_TOKENS", 6000)
+
+    response = client.post(
+        "/api/v1/documents",
+        json={"title": "Long contract", "content": "x" * 5000},
+    )
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": CONTEXT_LIMIT_DETAIL}
+    assert db_session.query(Document).count() == 0
+
+
+def test_document_context_budget_uses_each_apps_settings(
+    session_factory, fake_llm
+):
+    """Document creation and chat must use the request app's context window."""
+    from rag_app.api import deps
+    from rag_app.main import create_app
+
+    def build_app(context_window_tokens: int):
+        app_settings = Settings(
+            _env_file=None,
+            OPENAI_API_KEY="sk-test",
+            BASE_URL="https://provider.example/v1",
+            MODEL_CONTEXT_WINDOW_TOKENS=context_window_tokens,
+            LOG_LEVEL="CRITICAL",
+        )
+        app = create_app(app_settings)
+
+        def _override_get_db():
+            session = session_factory()
+            try:
+                yield session
+            finally:
+                session.close()
+
+        app.dependency_overrides[deps.get_db] = _override_get_db
+        app.dependency_overrides[deps.get_llm_client] = lambda: fake_llm
+        return app
+
+    small_client = TestClient(build_app(6000), raise_server_exceptions=False)
+    large_client = TestClient(build_app(60000), raise_server_exceptions=False)
+    try:
+        payload = {"title": "Contract", "content": "x" * 5000}
+
+        small_create = small_client.post("/api/v1/documents", json=payload)
+        assert small_create.status_code == 422
+        assert small_create.json() == {"detail": CONTEXT_LIMIT_DETAIL}
+
+        large_create = large_client.post("/api/v1/documents", json=payload)
+        assert large_create.status_code == 201
+        document_id = large_create.json()["id"]
+
+        small_chat = small_client.post(
+            f"/api/v1/documents/{document_id}/chat",
+            json={"question": "What does it say?"},
+        )
+        assert small_chat.status_code == 422
+        assert small_chat.json() == {"detail": CONTEXT_LIMIT_DETAIL}
+        assert fake_llm.calls == []
+
+        large_chat = large_client.post(
+            f"/api/v1/documents/{document_id}/chat",
+            json={"question": "What does it say?"},
+        )
+        assert large_chat.status_code == 200
+        assert len(fake_llm.calls) == 1
+    finally:
+        small_client.close()
+        large_client.close()
 
 
 def test_get_document_returns_stored_document(client, add_document):
@@ -135,6 +213,22 @@ def test_document_chat_missing_document_returns_404(client, fake_llm):
     assert response.json() == {
         "detail": "Document with ID 123456 not found."
     }
+    assert fake_llm.calls == []
+
+
+def test_document_chat_legacy_oversized_document_returns_422_without_llm_call(
+    client, add_document, fake_llm, monkeypatch
+):
+    monkeypatch.setattr(settings, "MODEL_CONTEXT_WINDOW_TOKENS", 6000)
+    document = add_document(content="x" * 5000)
+
+    response = client.post(
+        f"/api/v1/documents/{document.id}/chat",
+        json={"question": "What does it say?"},
+    )
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": CONTEXT_LIMIT_DETAIL}
     assert fake_llm.calls == []
 
 

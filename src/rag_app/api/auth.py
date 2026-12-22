@@ -5,16 +5,15 @@ Clients authenticate by sending one of the following headers on every request:
     Authorization: Bearer <api_key>
     X-API-Key: <api_key>
 
-If settings.API_KEY is not configured, authentication is disabled (dev mode).
-In production, set API_KEY in .env to a long random value.
+If the application's settings.API_KEY is not configured, authentication is
+disabled (dev mode). In production, set API_KEY in .env to a long random value.
 """
 
 import hmac
 
-from fastapi import Depends, Header, HTTPException, status
+from fastapi import Depends, Header, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from rag_app.core.config import settings
 from rag_app.logger import get_logger
 
 logger = get_logger(__name__)
@@ -22,6 +21,7 @@ bearer_scheme = HTTPBearer(auto_error=False)
 
 
 def get_api_key(
+    request: Request,
     auth: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     x_api_key: str | None = Header(None, alias="X-API-Key"),
 ) -> str | None:
@@ -32,11 +32,12 @@ def get_api_key(
     Raises:
         HTTPException 401: When API_KEY is configured but no valid key is provided.
     """
+    app_settings = request.app.state.settings
     # Auth disabled when API_KEY is not set (local/dev convenience).
-    if settings.API_KEY is None:
+    if app_settings.API_KEY is None:
         return None
 
-    expected_key = settings.API_KEY.get_secret_value()
+    expected_key = app_settings.API_KEY.get_secret_value()
     expected_key_bytes = expected_key.encode("utf-8")
     # Collect candidate keys from both supported header styles.
     candidates: list[str] = []

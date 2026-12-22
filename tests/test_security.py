@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
@@ -25,6 +26,7 @@ CONFIG_ENV_KEYS = (
     "base_url",
     "OPENAI_MODEL",
     "OPENAI_TIMEOUT_SECONDS",
+    "MODEL_CONTEXT_WINDOW_TOKENS",
     "LOG_LEVEL",
     "DATABASE_URL",
     "HOST",
@@ -207,19 +209,132 @@ def test_authentication_uses_constant_time_comparison(monkeypatch):
         return original_compare(left, right)
 
     monkeypatch.setattr(auth_module.hmac, "compare_digest", spy_compare)
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(settings=settings))
+    )
 
-    assert get_api_key(auth=None, x_api_key="super-secret-key") == "super-secret-key"
+    assert (
+        get_api_key(request=request, auth=None, x_api_key="super-secret-key")
+        == "super-secret-key"
+    )
     assert (b"super-secret-key", b"super-secret-key") in observed
 
 
 def test_non_ascii_api_key_is_rejected_with_401_not_crash(monkeypatch):
     """Invalid non-ASCII header values must return 401, never an unhandled 500."""
     _enable_auth(monkeypatch)
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(settings=settings))
+    )
 
     with pytest.raises(HTTPException) as exc_info:
-        get_api_key(auth=None, x_api_key="sécret-key")
+        get_api_key(request=request, auth=None, x_api_key="sécret-key")
 
     assert exc_info.value.status_code == 401
+
+
+def test_custom_app_enforces_its_own_api_key(fake_llm):
+    """Authentication must use the settings of the app handling the request."""
+    from rag_app.api import deps
+    from rag_app.main import create_app
+
+    assert settings.API_KEY is None
+    custom_settings = Settings(
+        _env_file=None,
+        OPENAI_API_KEY="sk-test",
+        BASE_URL="https://provider.example/v1",
+        ENVIRONMENT="production",
+        API_KEY=SecretStr("custom-secret-key"),
+        LOG_LEVEL="CRITICAL",
+    )
+    custom_app = create_app(custom_settings)
+    custom_app.dependency_overrides[deps.get_llm_client] = lambda: fake_llm
+    fake_llm.reply = "authorized"
+    client = TestClient(custom_app, raise_server_exceptions=False)
+    try:
+        unauthenticated = client.post("/api/v1/chat", json={"message": "Hi"})
+        assert unauthenticated.status_code == 401
+        assert unauthenticated.json() == {"detail": "Missing API key"}
+
+        wrong_key = client.post(
+            "/api/v1/chat",
+            json={"message": "Hi"},
+            headers={"X-API-Key": "wrong-key"},
+        )
+        assert wrong_key.status_code == 401
+        assert wrong_key.json() == {"detail": "Invalid API key"}
+        assert fake_llm.calls == []
+
+        valid = client.post(
+            "/api/v1/chat",
+            json={"message": "Hi"},
+            headers={"X-API-Key": "custom-secret-key"},
+        )
+        assert valid.status_code == 200
+        assert valid.json() == {"reply": "authorized"}
+    finally:
+        client.close()
+
+
+def test_separate_app_instances_enforce_their_own_api_keys(fake_llm):
+    """Two app instances must not share each other's configured API key."""
+    from rag_app.api import deps
+    from rag_app.main import create_app
+
+    def _custom_app(key: str):
+        app_settings = Settings(
+            _env_file=None,
+            OPENAI_API_KEY="sk-test",
+            BASE_URL="https://provider.example/v1",
+            ENVIRONMENT="production",
+            API_KEY=SecretStr(key),
+            LOG_LEVEL="CRITICAL",
+        )
+        app = create_app(app_settings)
+        app.dependency_overrides[deps.get_llm_client] = lambda: fake_llm
+        return app
+
+    first = _custom_app("first-key")
+    second = _custom_app("second-key")
+    fake_llm.reply = "ok"
+    first_client = TestClient(first, raise_server_exceptions=False)
+    second_client = TestClient(second, raise_server_exceptions=False)
+    try:
+        assert (
+            first_client.post(
+                "/api/v1/chat",
+                json={"message": "Hi"},
+                headers={"X-API-Key": "second-key"},
+            ).status_code
+            == 401
+        )
+        assert (
+            first_client.post(
+                "/api/v1/chat",
+                json={"message": "Hi"},
+                headers={"X-API-Key": "first-key"},
+            ).status_code
+            == 200
+        )
+        assert (
+            second_client.post(
+                "/api/v1/chat",
+                json={"message": "Hi"},
+                headers={"X-API-Key": "first-key"},
+            ).status_code
+            == 401
+        )
+        assert (
+            second_client.post(
+                "/api/v1/chat",
+                json={"message": "Hi"},
+                headers={"X-API-Key": "second-key"},
+            ).status_code
+            == 200
+        )
+    finally:
+        first_client.close()
+        second_client.close()
 
 
 # ---------------------------------------------------------------------------
@@ -323,6 +438,7 @@ def test_settings_defaults_are_secure(monkeypatch):
     assert config.CORS_ORIGINS == []
     assert config.OPENAI_MODEL == "openrouter/free"
     assert config.OPENAI_TIMEOUT_SECONDS == 30.0
+    assert config.MODEL_CONTEXT_WINDOW_TOKENS == 128_000
     assert config.LOG_LEVEL == "INFO"
     assert "documents.db" in config.DATABASE_URL
     assert "sqlite:///./" not in config.DATABASE_URL
@@ -364,6 +480,19 @@ def test_settings_accepts_legacy_lowercase_base_url(monkeypatch):
     assert config.BASE_URL.get_secret_value() == "https://legacy.example/v1"
 
 
+def test_settings_rejects_invalid_context_window(monkeypatch):
+    _clear_config_environment(monkeypatch)
+
+    for value in (0, -1):
+        with pytest.raises(ValidationError):
+            Settings(
+                _env_file=None,
+                BASE_URL="https://provider.example/v1",
+                OPENAI_API_KEY="sk-test",
+                MODEL_CONTEXT_WINDOW_TOKENS=value,
+            )
+
+
 def test_settings_rejects_invalid_log_level(monkeypatch):
     _clear_config_environment(monkeypatch)
 
@@ -390,6 +519,7 @@ def test_settings_loads_values_and_json_cors_origins_from_env_file(
                 "API_KEY=env-api-secret",
                 "OPENAI_MODEL=env-model",
                 "OPENAI_TIMEOUT_SECONDS=9",
+                "MODEL_CONTEXT_WINDOW_TOKENS=64000",
                 "LOG_LEVEL=debug",
                 "ENVIRONMENT=PRODUCTION",
             ]
@@ -405,6 +535,7 @@ def test_settings_loads_values_and_json_cors_origins_from_env_file(
     ]
     assert config.OPENAI_MODEL == "env-model"
     assert config.OPENAI_TIMEOUT_SECONDS == 9.0
+    assert config.MODEL_CONTEXT_WINDOW_TOKENS == 64000
     assert config.API_KEY is not None
     assert config.API_KEY.get_secret_value() == "env-api-secret"
     assert config.BASE_URL.get_secret_value() == "https://env.example/v1"

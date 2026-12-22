@@ -11,7 +11,7 @@ from rag_app.api.v1.routes.chat import router as chat_router
 from rag_app.api.v1.routes.document import router as document_router
 from rag_app.api.v1.routes.file import router as upload_router
 from rag_app.core.config import Settings, settings
-from rag_app.core.database import Base, engine
+from rag_app.core.database import Base, create_db_engine, create_session_factory
 from rag_app.core.llm import LLMClient
 from rag_app.logger import configure_logging, get_logger
 
@@ -19,7 +19,7 @@ configure_logging(settings.LOG_LEVEL)
 logger = get_logger(__name__)
 
 
-def create_app(app_settings: Settings | None = None) -> FastAPI:
+def create_app(app_settings: Settings) -> FastAPI:
     """Build and return the FastAPI application."""
     app_settings = app_settings or settings
     configure_logging(app_settings.LOG_LEVEL)
@@ -29,6 +29,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         """Initialize configuration, LLM client, and tables on startup."""
         configure_logging(app_settings.LOG_LEVEL)
         if app_settings.ENVIRONMENT == "production" and app_settings.API_KEY is None:
+            app.state.engine.dispose()
             raise RuntimeError(
                 "API_KEY must be configured when ENVIRONMENT=production"
             )
@@ -40,18 +41,22 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
 
         logger.info("Starting %s", app_settings.PROJECT_NAME)
         app.state.llm_client = LLMClient(settings=app_settings)
-        await run_in_threadpool(Base.metadata.create_all, bind=engine)
-        logger.info("Startup complete: database ready and LLM client initialized")
         try:
+            await run_in_threadpool(Base.metadata.create_all, bind=app.state.engine)
+            logger.info("Startup complete: database ready and LLM client initialized")
             yield
         finally:
             app.state.llm_client.close()
+            app.state.engine.dispose()
             logger.info("Application shutdown complete")
 
     app = FastAPI(
         title=app_settings.PROJECT_NAME,
         lifespan=lifespan,
     )
+    app.state.settings = app_settings
+    app.state.engine = create_db_engine(app_settings.DATABASE_URL)
+    app.state.session_factory = create_session_factory(app.state.engine)
 
     @app.middleware("http")
     async def log_requests(request: Request, call_next):
@@ -96,7 +101,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     return app
 
 
-app = create_app()
+app = create_app(settings)
 
 
 def main():

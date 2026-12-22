@@ -76,6 +76,7 @@ Copy `.env.example` to `.env` and set the following:
 | `BASE_URL` | Yes | LLM provider base URL (e.g., OpenRouter, OpenAI). Legacy lowercase `base_url` is also accepted. |
 | `OPENAI_MODEL` | No | Model identifier (default: `openrouter/free`). |
 | `OPENAI_TIMEOUT_SECONDS` | No | Request timeout in seconds (default: `30`). |
+| `MODEL_CONTEXT_WINDOW_TOKENS` | No | Model context window in tokens used to bound stored documents and document-chat prompts (default: `128000`). Content that cannot fit is rejected with `422`. |
 | `LOG_LEVEL` | No | Application log level (default: `INFO`). |
 | `DATABASE_URL` | No | SQLAlchemy database URL; defaults to an absolute SQLite path under the repo root. |
 | `HOST` / `PORT` | No | Uvicorn bind address (defaults: `0.0.0.0` / `8000`). |

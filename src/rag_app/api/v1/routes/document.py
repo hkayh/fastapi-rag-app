@@ -4,9 +4,14 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from rag_app.api.auth import get_api_key
 from sqlalchemy.orm import Session
 
-from rag_app.api.deps import get_db, get_document_chat_service
+from rag_app.api.deps import get_db, get_document_chat_service, get_settings
+from rag_app.core.config import Settings
 from rag_app.models.document import Document
-from rag_app.core.errors import LLMProviderError, LLMTimeoutError
+from rag_app.core.errors import (
+    LLMProviderError,
+    LLMTimeoutError,
+    PromptContextLimitError,
+)
 from rag_app.schemas.chat import DocumentChatRequest, DocumentChatResponse
 from rag_app.schemas.document import DocumentCreate, DocumentResponse
 from rag_app.services.document import create_document
@@ -20,17 +25,34 @@ router = APIRouter(
 
 
 @router.post("", response_model=DocumentResponse, status_code=status.HTTP_201_CREATED)
-def register_document(payload: DocumentCreate, db: Session = Depends(get_db)):
+def register_document(
+    payload: DocumentCreate,
+    db: Session = Depends(get_db),
+    app_settings: Settings = Depends(get_settings),
+):
     """Register a new document.
 
     Args:
         payload: Document title and content.
         db: Database session dependency.
+        app_settings: Application settings for the request.
 
     Returns:
         The created document with its assigned ID.
+
+    Raises:
+        HTTPException 422: If the content exceeds the model context window.
     """
-    return create_document(payload, db)
+    try:
+        return create_document(
+            payload,
+            db,
+            context_window_tokens=app_settings.MODEL_CONTEXT_WINDOW_TOKENS,
+        )
+    except PromptContextLimitError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
 
 
 @router.get("/{document_id}", response_model=DocumentResponse)
@@ -77,6 +99,7 @@ def chat_with_document(
 
     Raises:
         HTTPException 404: If the document does not exist.
+        HTTPException 422: If the document cannot fit the model context window.
         HTTPException 504: If the LLM call times out.
         HTTPException 502: If the LLM provider errors.
     """
@@ -84,6 +107,10 @@ def chat_with_document(
         return service.answer_question(document_id, request)
     except DocumentNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+    except PromptContextLimitError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
     except LLMTimeoutError as exc:
         raise HTTPException(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail=str(exc)

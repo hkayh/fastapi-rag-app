@@ -2,13 +2,21 @@
 
 from __future__ import annotations
 
+import threading
+
+import httpx
 import pytest
+from sqlalchemy.orm import Session
 
 from rag_app.api.v1.routes.file import (
     MAX_FILE_SIZE_BYTES,
+    MAX_UPLOAD_REQUEST_BYTES,
     sanitize_filename,
 )
+from rag_app.core.config import settings
 from rag_app.models.document import Document
+from rag_app.services.document import CONTEXT_LIMIT_DETAIL
+from rag_app.services.text_extractor import TextExtractorService
 
 
 def test_upload_txt_file_extracts_text_and_persists_document(client, db_session):
@@ -58,6 +66,52 @@ def test_upload_pdf_extracts_all_pages(client, pdf_factory):
     assert body["content"] == "Page one content\n\nPage two content"
 
 
+@pytest.mark.asyncio
+async def test_upload_processing_runs_off_event_loop(test_app, monkeypatch):
+    """Extraction and database work must run in a worker thread, not the event loop."""
+    loop_thread_id = threading.get_ident()
+    extraction_threads: list[int] = []
+    database_threads: list[int] = []
+
+    original_extract = TextExtractorService.extract_text
+
+    def recording_extract(filename: str, file_bytes: bytes, **kwargs) -> str:
+        extraction_threads.append(threading.get_ident())
+        return original_extract(filename=filename, file_bytes=file_bytes, **kwargs)
+
+    monkeypatch.setattr(TextExtractorService, "extract_text", recording_extract)
+
+    original_commit = Session.commit
+    original_refresh = Session.refresh
+
+    def recording_commit(self) -> None:
+        database_threads.append(threading.get_ident())
+        return original_commit(self)
+
+    def recording_refresh(self, instance, *args, **kwargs) -> None:
+        database_threads.append(threading.get_ident())
+        return original_refresh(self, instance, *args, **kwargs)
+
+    monkeypatch.setattr(Session, "commit", recording_commit)
+    monkeypatch.setattr(Session, "refresh", recording_refresh)
+
+    transport = httpx.ASGITransport(app=test_app)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver"
+    ) as async_client:
+        response = await async_client.post(
+            "/api/v1/files/upload",
+            files={"file": ("notes.txt", b"hello", "text/plain")},
+        )
+
+    assert response.status_code == 201
+    assert response.json()["content"] == "hello"
+    assert extraction_threads
+    assert database_threads
+    assert all(thread_id != loop_thread_id for thread_id in extraction_threads)
+    assert all(thread_id != loop_thread_id for thread_id in database_threads)
+
+
 def test_upload_latin1_text_falls_back_and_persists(client):
     response = client.post(
         "/api/v1/files/upload",
@@ -79,6 +133,26 @@ def test_upload_empty_file_returns_400_and_persists_nothing(client, db_session):
     assert db_session.query(Document).count() == 0
 
 
+@pytest.mark.parametrize(
+    ("filename", "content"),
+    [
+        ("blank.txt", b"   \n\t  "),
+        ("blank.md", b"\r\n\n   "),
+    ],
+)
+def test_upload_whitespace_only_file_returns_422_and_persists_nothing(
+    client, db_session, filename, content
+):
+    response = client.post(
+        "/api/v1/files/upload",
+        files={"file": (filename, content, "text/plain")},
+    )
+
+    assert response.status_code == 422
+    assert "no readable text" in response.json()["detail"]
+    assert db_session.query(Document).count() == 0
+
+
 def test_upload_oversized_file_returns_413_and_persists_nothing(client, db_session):
     assert MAX_FILE_SIZE_BYTES == 5 * 1024 * 1024
     oversized = b"a" * (MAX_FILE_SIZE_BYTES + 1)
@@ -93,6 +167,42 @@ def test_upload_oversized_file_returns_413_and_persists_nothing(client, db_sessi
         "detail": "File exceeds maximum allowed size of 5 MB."
     }
     assert db_session.query(Document).count() == 0
+
+
+def test_upload_rejects_oversized_request_before_multipart_parsing(client):
+    response = client.post(
+        "/api/v1/files/upload",
+        files={"file": ("small.txt", b"hello", "text/plain")},
+        headers={"Content-Length": str(MAX_UPLOAD_REQUEST_BYTES + 1)},
+    )
+
+    assert response.status_code == 413
+    assert response.text == "Content Too Large"
+
+
+@pytest.mark.asyncio
+async def test_upload_rejects_chunked_request_exceeding_body_limit(test_app):
+    async def body_chunks():
+        yield (
+            b'--boundary\r\nContent-Disposition: form-data; name="file"; '
+            b'filename="big.txt"\r\nContent-Type: text/plain\r\n\r\n'
+        )
+        chunk = b"a" * (64 * 1024)
+        for _ in range((MAX_UPLOAD_REQUEST_BYTES // len(chunk)) + 2):
+            yield chunk
+
+    transport = httpx.ASGITransport(app=test_app)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver"
+    ) as async_client:
+        response = await async_client.post(
+            "/api/v1/files/upload",
+            content=body_chunks(),
+            headers={"Content-Type": "multipart/form-data; boundary=boundary"},
+        )
+
+    assert response.status_code == 413
+    assert response.json() == {"detail": "Content Too Large"}
 
 
 @pytest.mark.parametrize("filename", ["malware.exe", "script.sh", "README", "archive.tar.gz"])
@@ -115,6 +225,57 @@ def test_upload_corrupt_pdf_returns_422(client, db_session):
 
     assert response.status_code == 422
     assert "Failed to parse PDF document" in response.json()["detail"]
+    assert db_session.query(Document).count() == 0
+
+
+def test_upload_pdf_over_content_limit_returns_422_and_persists_nothing(
+    client, db_session, pdf_factory, monkeypatch
+):
+    import rag_app.api.v1.routes.file as file_routes
+
+    monkeypatch.setattr(file_routes, "MAX_DOCUMENT_CONTENT_LENGTH", 10)
+    pdf_bytes = pdf_factory(["This page exceeds the ten character limit"])
+
+    response = client.post(
+        "/api/v1/files/upload",
+        files={"file": ("report.pdf", pdf_bytes, "application/pdf")},
+    )
+
+    assert response.status_code == 422
+    assert "maximum allowed length" in response.json()["detail"]
+    assert db_session.query(Document).count() == 0
+
+
+def test_upload_txt_over_context_window_returns_422_and_persists_nothing(
+    client, db_session, monkeypatch
+):
+    monkeypatch.setattr(settings, "MODEL_CONTEXT_WINDOW_TOKENS", 6000)
+
+    response = client.post(
+        "/api/v1/files/upload",
+        files={"file": ("big.txt", b"x" * 3000, "text/plain")},
+    )
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": CONTEXT_LIMIT_DETAIL}
+    assert db_session.query(Document).count() == 0
+
+
+def test_upload_pdf_over_context_window_returns_422_and_persists_nothing(
+    client, db_session, pdf_factory, monkeypatch
+):
+    monkeypatch.setattr(settings, "MODEL_CONTEXT_WINDOW_TOKENS", 6000)
+    pdf_bytes = pdf_factory(["x" * 3000])
+
+    response = client.post(
+        "/api/v1/files/upload",
+        files={"file": ("big.pdf", pdf_bytes, "application/pdf")},
+    )
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "detail": "Extracted document content exceeds the maximum allowed length."
+    }
     assert db_session.query(Document).count() == 0
 
 
