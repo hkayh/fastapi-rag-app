@@ -78,8 +78,10 @@ Copy `.env.example` to `.env` and set the following:
 | `OPENAI_TIMEOUT_SECONDS` | No | Request timeout in seconds (default: `30`). |
 | `MODEL_CONTEXT_WINDOW_TOKENS` | No | Model context window in tokens used to bound stored documents and document-chat prompts (default: `128000`). Content that cannot fit is rejected with `422`. |
 | `LOG_LEVEL` | No | Application log level (default: `INFO`). |
-| `DATABASE_URL` | No | SQLAlchemy database URL; defaults to an absolute SQLite path under the repo root. |
+| `DATABASE_URL` | No | SQLAlchemy database URL; defaults to the absolute SQLite path `<repo-root>/documents.db`. See upgrade note below. |
 | `HOST` / `PORT` | No | Uvicorn bind address (defaults: `0.0.0.0` / `8000`). |
+
+**Upgrading from earlier versions:** The default SQLite database moved from `sqlite:///./documents.db` (relative to the working directory) to `sqlite:///<repo-root>/documents.db`. Existing data is not deleted. If the app starts from another directory containing a legacy `documents.db`, startup logs a warning with both paths. To keep using the old database, set `DATABASE_URL` to its absolute path (for example `sqlite:////srv/app/documents.db`), or move the file to the new location.
 
 **No secrets or `.env` files are committed to this repository.** `.env` is listed in `.gitignore`.
 

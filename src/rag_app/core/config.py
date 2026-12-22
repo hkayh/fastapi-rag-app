@@ -8,6 +8,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 
+DEFAULT_DATABASE_PATH = _REPO_ROOT / "documents.db"
+DEFAULT_DATABASE_URL = f"sqlite:///{DEFAULT_DATABASE_PATH}"
+
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 Environment = Literal["development", "production", "test"]
 DEFAULT_MODEL_CONTEXT_WINDOW_TOKENS = 128_000
@@ -30,7 +33,7 @@ class Settings(BaseSettings):
         default=DEFAULT_MODEL_CONTEXT_WINDOW_TOKENS, gt=0
     )
     LOG_LEVEL: LogLevel = "INFO"
-    DATABASE_URL: str = f"sqlite:///{_REPO_ROOT / 'documents.db'}"
+    DATABASE_URL: str = DEFAULT_DATABASE_URL
     HOST: str = "0.0.0.0"
     PORT: int = 8000
 

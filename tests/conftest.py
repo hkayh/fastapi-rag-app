@@ -1,24 +1,49 @@
 """Shared pytest fixtures for the RAG API test suite.
 
-The fixtures intentionally isolate every test from:
+The fixtures and test environment defaults intentionally isolate every test from:
 
-* the developer's real ``.env`` settings (API key auth is disabled by default),
+* the developer's real ``.env`` settings and shell environment,
 * the on-disk ``documents.db`` database,
 * any real network call to the LLM provider.
 """
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 
-import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import Session, sessionmaker
+# Install deterministic configuration before importing application modules.
+# ``rag_app.core.config`` instantiates global Settings at import time, so
+# required provider fields must be present even on a clean checkout without
+# a developer .env file. Environment variables take precedence over .env.
+_TEST_ENV = {
+    "PROJECT_NAME": "Document Assistant",
+    "ENVIRONMENT": "test",
+    "CORS_ORIGINS": "[]",
+    "OPENAI_API_KEY": "sk-test",
+    "BASE_URL": "https://provider.invalid/v1",
+    "OPENAI_MODEL": "test-model",
+    "OPENAI_TIMEOUT_SECONDS": "30",
+    "MODEL_CONTEXT_WINDOW_TOKENS": "128000",
+    "LOG_LEVEL": "INFO",
+    "DATABASE_URL": "sqlite:///:memory:",
+    "HOST": "127.0.0.1",
+    "PORT": "8000",
+}
+os.environ.update(_TEST_ENV)
+# Keep API_KEY unset so Settings constructed by tests without auth default to
+# disabled auth; the fixture below also disables it on the global settings.
+os.environ.pop("API_KEY", None)
+os.environ.pop("base_url", None)
 
-from rag_app.core.config import settings
-from rag_app.core.database import Base
-from rag_app.models.document import Document  # noqa: F401  (register table metadata)
+import pytest  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import create_engine  # noqa: E402
+from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
+
+from rag_app.core.config import settings  # noqa: E402
+from rag_app.core.database import Base  # noqa: E402
+from rag_app.models.document import Document  # noqa: E402, F401
 
 DEFAULT_USAGE: dict[str, int] = {
     "prompt_tokens": 3,

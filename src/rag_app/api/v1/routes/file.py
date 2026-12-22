@@ -3,22 +3,21 @@
 import re
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from rag_app.api.auth import get_api_key
 from rag_app.api.deps import get_db, get_settings
 from rag_app.core.config import Settings
-from rag_app.core.context_budget import (
-    content_fits_context,
-    max_document_content_chars,
-)
+from rag_app.core.context_budget import max_document_content_chars
+from rag_app.core.errors import PromptContextLimitError
 from rag_app.logger import get_logger
-from rag_app.models.document import Document
 from rag_app.schemas.document import (
     MAX_DOCUMENT_CONTENT_LENGTH,
+    DocumentCreate,
     DocumentResponse,
 )
-from rag_app.services.document import CONTEXT_LIMIT_DETAIL
+from rag_app.services.document import create_document
 from rag_app.services.text_extractor import TextExtractionError, TextExtractorService
 
 router = APIRouter(
@@ -161,33 +160,29 @@ def upload_document(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
         ) from exc
 
-    if len(extracted_content) > MAX_DOCUMENT_CONTENT_LENGTH:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Extracted document content exceeds the maximum allowed length.",
-        )
-    if not content_fits_context(extracted_content, context_window_tokens):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=CONTEXT_LIMIT_DETAIL,
-        )
-
-    new_doc = Document(
-        title=filename,
-        content=extracted_content,
-    )
     try:
-        db.add(new_doc)
-        db.commit()
-    except Exception:
-        db.rollback()
-        raise
-    db.refresh(new_doc)
+        payload = DocumentCreate(title=filename, content=extracted_content)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Extracted content is not a valid document.",
+        ) from exc
+
+    try:
+        created = create_document(
+            payload,
+            db,
+            context_window_tokens=context_window_tokens,
+        )
+    except PromptContextLimitError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
 
     logger.info(
         "Stored uploaded document id=%s title=%r size_bytes=%d",
-        new_doc.id,
-        new_doc.title,
+        created.id,
+        created.title,
         len(file_bytes),
     )
-    return DocumentResponse(id=new_doc.id, title=new_doc.title, content=new_doc.content)
+    return created

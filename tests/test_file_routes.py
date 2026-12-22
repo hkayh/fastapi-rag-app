@@ -205,6 +205,44 @@ async def test_upload_rejects_chunked_request_exceeding_body_limit(test_app):
     assert response.json() == {"detail": "Content Too Large"}
 
 
+def test_upload_commit_failure_rolls_back_and_returns_500(
+    client, db_session, monkeypatch
+):
+    def failing_commit(self):
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(Session, "commit", failing_commit)
+
+    response = client.post(
+        "/api/v1/files/upload",
+        files={"file": ("notes.txt", b"hello", "text/plain")},
+    )
+
+    assert response.status_code == 500
+    assert db_session.query(Document).count() == 0
+
+
+def test_upload_rejects_extracted_content_rejected_by_document_schema(
+    client, db_session, monkeypatch
+):
+    monkeypatch.setattr(
+        TextExtractorService,
+        "extract_text",
+        lambda filename, file_bytes, **kwargs: "   \n\t  ",
+    )
+
+    response = client.post(
+        "/api/v1/files/upload",
+        files={"file": ("notes.txt", b"hello", "text/plain")},
+    )
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "detail": "Extracted content is not a valid document."
+    }
+    assert db_session.query(Document).count() == 0
+
+
 @pytest.mark.parametrize("filename", ["malware.exe", "script.sh", "README", "archive.tar.gz"])
 def test_upload_unsupported_extension_returns_422(client, db_session, filename):
     response = client.post(

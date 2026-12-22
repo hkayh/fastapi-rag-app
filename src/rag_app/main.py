@@ -10,8 +10,17 @@ from starlette.concurrency import run_in_threadpool
 from rag_app.api.v1.routes.chat import router as chat_router
 from rag_app.api.v1.routes.document import router as document_router
 from rag_app.api.v1.routes.file import router as upload_router
-from rag_app.core.config import Settings, settings
-from rag_app.core.database import Base, create_db_engine, create_session_factory
+from rag_app.core.config import (
+    DEFAULT_DATABASE_PATH,
+    Settings,
+    settings,
+)
+from rag_app.core.database import (
+    Base,
+    create_db_engine,
+    create_session_factory,
+    find_legacy_default_database,
+)
 from rag_app.core.llm import LLMClient
 from rag_app.logger import configure_logging, get_logger
 
@@ -41,6 +50,16 @@ def create_app(app_settings: Settings) -> FastAPI:
             logger.warning(
                 "API_KEY is not configured; authentication is disabled in %s mode",
                 app_settings.ENVIRONMENT,
+            )
+
+        legacy_database = find_legacy_default_database(app_settings.DATABASE_URL)
+        if legacy_database is not None:
+            logger.warning(
+                "Found a legacy database at %s, but the default database is now %s. "
+                "Set DATABASE_URL=sqlite:///%s to keep using it or move the file.",
+                legacy_database,
+                DEFAULT_DATABASE_PATH,
+                legacy_database,
             )
 
         logger.info("Starting %s", app_settings.PROJECT_NAME)

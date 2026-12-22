@@ -15,7 +15,12 @@ from pypdf import PdfWriter
 from sqlalchemy import create_engine, inspect, text
 
 import rag_app.core.llm as llm_module
-from rag_app.core.config import Settings, settings
+from rag_app.core.config import (
+    DEFAULT_DATABASE_PATH,
+    DEFAULT_DATABASE_URL,
+    Settings,
+    settings,
+)
 from rag_app.core.context_budget import (
     DOCUMENT_CHAT_MAX_OUTPUT_TOKENS,
     build_document_prompts,
@@ -24,6 +29,7 @@ from rag_app.core.context_budget import (
     prompt_fits_context,
     prompt_token_upper_bound,
 )
+from rag_app.core.database import find_legacy_default_database
 from rag_app.core.errors import (
     LLMProviderError,
     LLMTimeoutError,
@@ -659,6 +665,84 @@ def test_llm_client_error_logs_redact_provider_details(
     assert "PRIVATE-DOCUMENT-CONTENT" not in logged_output
     assert "sk-secret-token" not in logged_output
     assert "Traceback" not in logged_output
+
+
+# ---------------------------------------------------------------------------
+# Database default path compatibility
+# ---------------------------------------------------------------------------
+
+
+def test_find_legacy_default_database_only_for_new_default_sqlite_path(tmp_path):
+    legacy_database = tmp_path / "documents.db"
+
+    assert find_legacy_default_database(DEFAULT_DATABASE_URL, cwd=tmp_path) is None
+
+    legacy_database.write_bytes(b"legacy database")
+
+    assert (
+        find_legacy_default_database(DEFAULT_DATABASE_URL, cwd=tmp_path)
+        == legacy_database
+    )
+    assert (
+        find_legacy_default_database(
+            f"sqlite:///{tmp_path / 'custom.db'}", cwd=tmp_path
+        )
+        is None
+    )
+    assert (
+        find_legacy_default_database("postgresql://user@db.example/app", cwd=tmp_path)
+        is None
+    )
+    assert (
+        find_legacy_default_database(
+            DEFAULT_DATABASE_URL, cwd=DEFAULT_DATABASE_PATH.parent
+        )
+        is None
+    )
+
+
+def test_lifespan_warns_when_legacy_default_database_exists(
+    monkeypatch, tmp_path
+):
+    import rag_app.main as main_module
+
+    legacy_database = tmp_path / "documents.db"
+    legacy_database.write_bytes(b"legacy database")
+
+    class _NoopLLM:
+        def __init__(self, settings):
+            self.settings = settings
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(main_module, "LLMClient", _NoopLLM)
+    monkeypatch.setattr(
+        main_module,
+        "find_legacy_default_database",
+        lambda database_url: legacy_database,
+    )
+    app_settings = Settings(
+        _env_file=None,
+        OPENAI_API_KEY="sk-test",
+        BASE_URL="https://provider.example/v1",
+        DATABASE_URL=f"sqlite:///{tmp_path / 'new.db'}",
+        LOG_LEVEL="INFO",
+    )
+    stream = io.StringIO()
+    try:
+        configure_logging("INFO", stream=stream, force=True)
+        app = main_module.create_app(app_settings)
+        with TestClient(app):
+            pass
+        logged_output = stream.getvalue()
+    finally:
+        configure_logging("INFO", force=True)
+
+    assert "Found a legacy database" in logged_output
+    assert str(legacy_database) in logged_output
+    assert str(DEFAULT_DATABASE_PATH) in logged_output
+    assert f"DATABASE_URL=sqlite:///{legacy_database}" in logged_output
 
 
 # ---------------------------------------------------------------------------
