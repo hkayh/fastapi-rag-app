@@ -76,7 +76,7 @@ Copy `.env.example` to `.env` and set the following:
 | `BASE_URL` | Yes | LLM provider base URL (e.g., OpenRouter, OpenAI). Legacy lowercase `base_url` is also accepted. |
 | `OPENAI_MODEL` | No | Model identifier (default: `openrouter/free`). |
 | `OPENAI_TIMEOUT_SECONDS` | No | Request timeout in seconds (default: `30`). |
-| `MODEL_CONTEXT_WINDOW_TOKENS` | No | Model context window in tokens used to bound stored documents and document-chat prompts (default: `128000`). Content that cannot fit is rejected with `422`. |
+| `MODEL_CONTEXT_WINDOW_TOKENS` | No | Model context window in tokens used to bound stored documents and document-chat prompts (default: `128000`). Content that cannot fit is rejected with `422`. The window must leave room for document content after fixed prompt overhead; values too small to store any document are rejected at startup. |
 | `LOG_LEVEL` | No | Application log level (default: `INFO`). |
 | `DATABASE_URL` | No | SQLAlchemy database URL; defaults to the absolute SQLite path `<repo-root>/documents.db`. See upgrade note below. |
 | `HOST` / `PORT` | No | Uvicorn bind address (defaults: `0.0.0.0` / `8000`). |
@@ -103,8 +103,8 @@ All routes are prefixed with `/api/v1`.
 |--------|----------|-------------|
 | `POST` | `/files/upload` | Upload a `.txt`, `.md`, or `.pdf` file (max 5 MB). Extracts text and stores as a document. |
 | `POST` | `/documents` | Register a new document with title and content. |
-| `GET` | `/documents/{document_id}` | Retrieve a document by ID. |
-| `POST` | `/documents/{document_id}/chat` | Ask a question strictly grounded in the document's content (RAG-lite). |
+| `GET` | `/documents/{document_id}` | Retrieve a document by ID. `document_id` must be a positive integer within the signed 64-bit range; otherwise `422`. |
+| `POST` | `/documents/{document_id}/chat` | Ask a question strictly grounded in the document's content (RAG-lite). `document_id` must be a positive integer within the signed 64-bit range; otherwise `422`. |
 | `POST` | `/chat` | Send a free-form message to the LLM. |
 
 ## Key Flows
