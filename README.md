@@ -72,7 +72,7 @@ Copy `.env.example` to `.env` and set the following:
 | `ENVIRONMENT` | No | `development`, `test`, or `production` (default: `development`). Production requires `API_KEY`. |
 | `API_KEY` | Optional (required in production) | Secret key protecting all API endpoints. Send via `Authorization: Bearer <key>` or `X-API-Key` header. |
 | `CORS_ORIGINS` | Optional | JSON array of allowed CORS origins, e.g. `["https://my-app.example.com"]`. `[]` blocks all cross-origin requests. |
-| `OPENAI_API_KEY` | Yes | LLM provider API key. |
+| `OPENAI_API_KEY` | Optional | LLM provider API key. Defaults to `None`; required only for LLM-backed paths (`/chat`, document chat, file upload). |
 | `BASE_URL` | Yes | LLM provider base URL (e.g., OpenRouter, OpenAI). Legacy lowercase `base_url` is also accepted. |
 | `OPENAI_MODEL` | No | Model identifier (default: `openrouter/free`). |
 | `OPENAI_TIMEOUT_SECONDS` | No | Request timeout in seconds (default: `30`). |
@@ -118,6 +118,7 @@ All routes are prefixed with `/api/v1`.
 - Prompt injection mitigation uses XML `<context>` tagging as defense-in-depth; not a sole security boundary.
 - No user management or role-based access control; a single API key secures all endpoints.
 - CORS is disabled by default; configure `CORS_ORIGINS` in `.env` for browser-based frontends.
+- **Known response-shape defects:** `POST /documents` returns `DocumentResponse` without `content` (service omits it, though the schema requires it — HTTP 500), and `DocumentChatResponse.question` is always `None` (the asked question is not echoed back).
 
 ## License
 All rights reserved. This repository is published for portfolio and viewing purposes only; commercial use or redistribution without permission is not allowed.
