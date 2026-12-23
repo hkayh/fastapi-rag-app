@@ -38,8 +38,8 @@ def create_app(app_settings: Settings) -> FastAPI:
         """Initialize configuration, LLM client, and tables on startup."""
         configure_logging(app_settings.LOG_LEVEL)
         api_key = app_settings.API_KEY
-        api_key_configured = api_key is not None and bool(
-            api_key.get_secret_value().strip()
+        api_key_configured = (
+            api_key is not None and bool(api_key.get_secret_value().strip())
         )
         if app_settings.ENVIRONMENT == "production" and not api_key_configured:
             app.state.engine.dispose()

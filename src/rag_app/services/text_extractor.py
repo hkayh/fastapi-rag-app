@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import io
-
 from pypdf import PdfReader
 
 from rag_app.schemas.document import MAX_DOCUMENT_CONTENT_LENGTH
@@ -13,6 +12,8 @@ MAX_PDF_PAGES = 500
 
 class TextExtractionError(Exception):
     """Raised when text cannot be extracted from a file."""
+
+    pass
 
 
 class TextExtractorService:
@@ -83,7 +84,9 @@ class TextExtractorService:
         except TextExtractionError:
             raise
         except Exception as exc:
-            raise TextExtractionError(f"Failed to parse PDF document: {exc!s}") from exc
+            raise TextExtractionError(
+                f"Failed to parse PDF document: {str(exc)}"
+            ) from exc
 
     @classmethod
     def extract_text(

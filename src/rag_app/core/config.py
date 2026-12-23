@@ -26,7 +26,9 @@ class Settings(BaseSettings):
     API_KEY: SecretStr | None = None
     CORS_ORIGINS: list[str] = Field(default_factory=list)
     OPENAI_API_KEY: SecretStr
-    BASE_URL: SecretStr = Field(validation_alias=AliasChoices("BASE_URL", "base_url"))
+    BASE_URL: SecretStr = Field(
+        validation_alias=AliasChoices("BASE_URL", "base_url")
+    )
     OPENAI_MODEL: str = "openrouter/free"
     OPENAI_TIMEOUT_SECONDS: float = 30.0
     MODEL_CONTEXT_WINDOW_TOKENS: int = Field(
@@ -34,7 +36,7 @@ class Settings(BaseSettings):
     )
     LOG_LEVEL: LogLevel = "INFO"
     DATABASE_URL: str = DEFAULT_DATABASE_URL
-    HOST: str = "0.0.0.0"  # nosec B104 - intentional default bind for container/reverse-proxy
+    HOST: str = "0.0.0.0"
     PORT: int = 8000
 
     model_config = SettingsConfigDict(
@@ -89,5 +91,4 @@ class Settings(BaseSettings):
         return value
 
 
-# OPENAI_API_KEY and BASE_URL are required fields populated from env/.env.
-settings = Settings()  # type: ignore[call-arg]
+settings = Settings()

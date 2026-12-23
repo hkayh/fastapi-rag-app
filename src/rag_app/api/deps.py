@@ -10,11 +10,11 @@ from rag_app.services.chat import ChatService
 from rag_app.services.document_chat import DocumentChatService
 
 __all__ = [
-    "get_chat_service",
     "get_db",
-    "get_document_chat_service",
-    "get_llm_client",
     "get_settings",
+    "get_llm_client",
+    "get_chat_service",
+    "get_document_chat_service",
 ]
 
 

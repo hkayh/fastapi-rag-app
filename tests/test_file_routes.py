@@ -163,7 +163,9 @@ def test_upload_oversized_file_returns_413_and_persists_nothing(client, db_sessi
     )
 
     assert response.status_code == 413
-    assert response.json() == {"detail": "File exceeds maximum allowed size of 5 MB."}
+    assert response.json() == {
+        "detail": "File exceeds maximum allowed size of 5 MB."
+    }
     assert db_session.query(Document).count() == 0
 
 
@@ -235,13 +237,13 @@ def test_upload_rejects_extracted_content_rejected_by_document_schema(
     )
 
     assert response.status_code == 422
-    assert response.json() == {"detail": "Extracted content is not a valid document."}
+    assert response.json() == {
+        "detail": "Extracted content is not a valid document."
+    }
     assert db_session.query(Document).count() == 0
 
 
-@pytest.mark.parametrize(
-    "filename", ["malware.exe", "script.sh", "README", "archive.tar.gz"]
-)
+@pytest.mark.parametrize("filename", ["malware.exe", "script.sh", "README", "archive.tar.gz"])
 def test_upload_unsupported_extension_returns_422(client, db_session, filename):
     response = client.post(
         "/api/v1/files/upload",
@@ -350,7 +352,7 @@ def test_upload_sanitizes_html_tags_in_filename(client):
     assert response.status_code == 201
     title = response.json()["title"]
     assert title == "scriptalert(x)script.txt"
-    for dangerous in "<>\"'/\\":
+    for dangerous in '<>"\'/\\':
         assert dangerous not in title
 
 
@@ -387,7 +389,7 @@ def test_sanitize_filename_removes_dangerous_characters(raw_filename, expected):
     sanitized = sanitize_filename(raw_filename)
 
     assert sanitized == expected
-    assert not any(char in sanitized for char in "/\\<>:|?*\"'")
+    assert not any(char in sanitized for char in '/\\<>:|?*"\'')
     assert all(ord(char) >= 32 for char in sanitized)
 
 

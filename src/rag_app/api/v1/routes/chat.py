@@ -1,7 +1,6 @@
 """General chat endpoint backed by the LLM."""
 
 from fastapi import APIRouter, Depends, HTTPException, status
-
 from rag_app.api.auth import get_api_key
 from rag_app.api.deps import get_chat_service
 from rag_app.core.errors import LLMProviderError, LLMTimeoutError
