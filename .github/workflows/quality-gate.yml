@@ -40,7 +40,8 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version-file: "pyproject.toml"
+          python-version-file: ".python-version"
+
 
       - name: Sync dependencies from uv.lock
         run: uv sync --locked --dev
@@ -69,16 +70,18 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version-file: "pyproject.toml"
+          python-version-file: ".python-version"
 
       - name: Run Bandit (Python SAST)
         run: uvx bandit -r src/rag_app -ll -ii
-
       - name: Run pip-audit on uv.lock export
         run: |
-          uv export --format requirements-txt --no-dev --output-file requirements-audit.txt
-          uvx pip-audit -r requirements-audit.txt
-          rm -f requirements-audit.txt
+          uv export --locked --no-dev --no-emit-project \
+            --format requirements-txt \
+            --output-file requirements-audit.txt
+          uvx pip-audit --no-deps --disable-pip \
+            -r requirements-audit.txt
+
 
       - name: Run Semgrep (Security Rules)
         run: uvx semgrep scan --config auto --error --exclude tests/ src/rag_app
@@ -98,7 +101,8 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version-file: "pyproject.toml"
+          python-version-file: ".python-version"
+
 
       - name: Sync dependencies from uv.lock
         run: uv sync --locked --dev
