@@ -5,12 +5,14 @@ from __future__ import annotations
 import importlib
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from fastapi.testclient import TestClient
 from pydantic import SecretStr, ValidationError
 from pydantic_settings.exceptions import SettingsError
+from starlette.datastructures import State
 
 import rag_app.api.auth as auth_module
 from rag_app.api.auth import get_api_key
@@ -44,6 +46,21 @@ def _clear_config_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     for key in CONFIG_ENV_KEYS:
         monkeypatch.delenv(key, raising=False)
         monkeypatch.delenv(key.upper(), raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _disable_dotenv(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep tests isolated from the repository .env file."""
+    monkeypatch.setattr(
+        Settings, "model_config", {**Settings.model_config, "env_file": None}
+    )
+
+
+def _request_with_settings(settings: Settings) -> Request[State]:
+    return cast(
+        Request[State],
+        SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(settings=settings))),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -164,7 +181,7 @@ def test_any_valid_credential_header_is_accepted(client, fake_llm, monkeypatch):
 
 def test_all_public_endpoints_require_authentication(client, monkeypatch):
     _enable_auth(monkeypatch)
-    requests = [
+    requests: list[tuple[str, str, dict[str, Any]]] = [
         ("POST", "/api/v1/chat", {"json": {"message": "Hi"}}),
         (
             "POST",
@@ -209,9 +226,7 @@ def test_authentication_uses_constant_time_comparison(monkeypatch):
         return original_compare(left, right)
 
     monkeypatch.setattr(auth_module.hmac, "compare_digest", spy_compare)
-    request = SimpleNamespace(
-        app=SimpleNamespace(state=SimpleNamespace(settings=settings))
-    )
+    request = _request_with_settings(settings)
 
     assert (
         get_api_key(request=request, auth=None, x_api_key="super-secret-key")
@@ -223,9 +238,7 @@ def test_authentication_uses_constant_time_comparison(monkeypatch):
 def test_non_ascii_api_key_is_rejected_with_401_not_crash(monkeypatch):
     """Invalid non-ASCII header values must return 401, never an unhandled 500."""
     _enable_auth(monkeypatch)
-    request = SimpleNamespace(
-        app=SimpleNamespace(state=SimpleNamespace(settings=settings))
-    )
+    request = _request_with_settings(settings)
 
     with pytest.raises(HTTPException) as exc_info:
         get_api_key(request=request, auth=None, x_api_key="sécret-key")
@@ -240,9 +253,8 @@ def test_custom_app_enforces_its_own_api_key(fake_llm):
 
     assert settings.API_KEY is None
     custom_settings = Settings(
-        _env_file=None,
-        OPENAI_API_KEY="sk-test",
-        BASE_URL="https://provider.example/v1",
+        OPENAI_API_KEY=SecretStr("sk-test"),
+        BASE_URL=SecretStr("https://provider.example/v1"),
         ENVIRONMENT="production",
         API_KEY=SecretStr("custom-secret-key"),
         LOG_LEVEL="CRITICAL",
@@ -282,8 +294,7 @@ def test_separate_app_instances_enforce_their_own_api_keys(fake_llm):
     from rag_app.main import create_app
 
     def _custom_app(key: str):
-        app_settings = Settings(  # type: ignore[call-arg]  # _env_file is runtime-only
-            _env_file=None,
+        app_settings = Settings(
             OPENAI_API_KEY=SecretStr("sk-test"),
             BASE_URL=SecretStr("https://provider.example/v1"),
             ENVIRONMENT="production",
@@ -428,9 +439,8 @@ def test_settings_defaults_are_secure(monkeypatch):
     _clear_config_environment(monkeypatch)
 
     config = Settings(
-        _env_file=None,
-        BASE_URL="https://provider.example/v1",
-        OPENAI_API_KEY="sk-test",
+        BASE_URL=SecretStr("https://provider.example/v1"),
+        OPENAI_API_KEY=SecretStr("sk-test"),
     )
 
     assert config.ENVIRONMENT == "development"
@@ -448,7 +458,7 @@ def test_settings_requires_base_url(monkeypatch):
     _clear_config_environment(monkeypatch)
 
     with pytest.raises(ValidationError) as exc_info:
-        Settings(_env_file=None, OPENAI_API_KEY="sk-test")
+        Settings.model_validate({"OPENAI_API_KEY": "sk-test"})
 
     assert any(
         error["loc"] == ("BASE_URL",) and error["type"] == "missing"
@@ -460,7 +470,7 @@ def test_settings_requires_openai_api_key(monkeypatch):
     _clear_config_environment(monkeypatch)
 
     with pytest.raises(ValidationError) as exc_info:
-        Settings(_env_file=None, BASE_URL="https://provider.example/v1")
+        Settings.model_validate({"BASE_URL": "https://provider.example/v1"})
 
     assert any(
         error["loc"] == ("OPENAI_API_KEY",) and error["type"] == "missing"
@@ -473,14 +483,13 @@ def test_settings_requires_openai_api_key(monkeypatch):
 def test_settings_rejects_blank_secret_values(monkeypatch, field, blank):
     _clear_config_environment(monkeypatch)
     values = {
-        "_env_file": None,
         "OPENAI_API_KEY": "sk-test",
         "BASE_URL": "https://provider.example/v1",
     }
     values[field] = blank
 
     with pytest.raises(ValidationError) as exc_info:
-        Settings(**values)
+        Settings.model_validate(values)
 
     assert any(error["loc"] == (field,) for error in exc_info.value.errors())
 
@@ -504,9 +513,12 @@ def test_settings_rejects_blank_values_from_env_file(
     }
     defaults[field] = env_line
     env_file.write_text("\n".join(defaults.values()), encoding="utf-8")
+    monkeypatch.setattr(
+        Settings, "model_config", {**Settings.model_config, "env_file": env_file}
+    )
 
     with pytest.raises(ValidationError) as exc_info:
-        Settings(_env_file=env_file)
+        Settings.model_validate({})
 
     assert any(error["loc"] == (field,) for error in exc_info.value.errors())
 
@@ -514,10 +526,11 @@ def test_settings_rejects_blank_values_from_env_file(
 def test_settings_accepts_legacy_lowercase_base_url(monkeypatch):
     _clear_config_environment(monkeypatch)
 
-    config = Settings(
-        _env_file=None,
-        OPENAI_API_KEY="sk-test",
-        base_url="https://legacy.example/v1",
+    config = Settings.model_validate(
+        {
+            "OPENAI_API_KEY": "sk-test",
+            "base_url": "https://legacy.example/v1",
+        }
     )
 
     assert config.BASE_URL.get_secret_value() == "https://legacy.example/v1"
@@ -529,9 +542,8 @@ def test_settings_rejects_invalid_context_window(monkeypatch):
     for value in (0, -1):
         with pytest.raises(ValidationError):
             Settings(
-                _env_file=None,
-                BASE_URL="https://provider.example/v1",
-                OPENAI_API_KEY="sk-test",
+                BASE_URL=SecretStr("https://provider.example/v1"),
+                OPENAI_API_KEY=SecretStr("sk-test"),
                 MODEL_CONTEXT_WINDOW_TOKENS=value,
             )
 
@@ -542,9 +554,8 @@ def test_settings_rejects_context_window_without_document_capacity(monkeypatch):
 
     with pytest.raises(ValidationError):
         Settings(
-            _env_file=None,
-            BASE_URL="https://provider.example/v1",
-            OPENAI_API_KEY="sk-test",
+            BASE_URL=SecretStr("https://provider.example/v1"),
+            OPENAI_API_KEY=SecretStr("sk-test"),
             MODEL_CONTEXT_WINDOW_TOKENS=4096,
         )
 
@@ -553,9 +564,8 @@ def test_settings_accepts_default_context_window(monkeypatch):
     _clear_config_environment(monkeypatch)
 
     config = Settings(
-        _env_file=None,
-        BASE_URL="https://provider.example/v1",
-        OPENAI_API_KEY="sk-test",
+        BASE_URL=SecretStr("https://provider.example/v1"),
+        OPENAI_API_KEY=SecretStr("sk-test"),
     )
 
     assert config.MODEL_CONTEXT_WINDOW_TOKENS == 128_000
@@ -566,10 +576,9 @@ def test_settings_rejects_invalid_log_level(monkeypatch):
 
     with pytest.raises(ValidationError):
         Settings(
-            _env_file=None,
-            BASE_URL="https://provider.example/v1",
-            OPENAI_API_KEY="sk-test",
-            LOG_LEVEL="VERBOSE",
+            BASE_URL=SecretStr("https://provider.example/v1"),
+            OPENAI_API_KEY=SecretStr("sk-test"),
+            LOG_LEVEL="VERBOSE",  # type: ignore[arg-type]  # intentional invalid value test
         )
 
 
@@ -579,14 +588,13 @@ def test_settings_rejects_non_string_log_level_and_environment(
 ):
     _clear_config_environment(monkeypatch)
     kwargs = {
-        "_env_file": None,
         "BASE_URL": "https://provider.example/v1",
         "OPENAI_API_KEY": "sk-test",
         field: value,
     }
 
     with pytest.raises(ValidationError) as exc_info:
-        Settings(**kwargs)
+        Settings.model_validate(kwargs)
 
     assert any(error["loc"] == (field,) for error in exc_info.value.errors())
 
@@ -613,7 +621,10 @@ def test_settings_loads_values_and_json_cors_origins_from_env_file(
         encoding="utf-8",
     )
 
-    config = Settings(_env_file=env_file)
+    monkeypatch.setattr(
+        Settings, "model_config", {**Settings.model_config, "env_file": env_file}
+    )
+    config = Settings.model_validate({})
 
     assert config.CORS_ORIGINS == [
         "https://app.example",
@@ -635,10 +646,11 @@ def test_settings_rejects_non_json_cors_origins_environment_value(monkeypatch):
     monkeypatch.setenv("CORS_ORIGINS", "https://app.example")
 
     with pytest.raises((ValidationError, SettingsError)):
-        Settings(
-            _env_file=None,
-            BASE_URL="https://provider.example/v1",
-            OPENAI_API_KEY="sk-test",
+        Settings.model_validate(
+            {
+                "BASE_URL": "https://provider.example/v1",
+                "OPENAI_API_KEY": "sk-test",
+            }
         )
 
 
@@ -646,16 +658,16 @@ def test_settings_secrets_are_masked_in_representations(monkeypatch):
     _clear_config_environment(monkeypatch)
 
     config = Settings(
-        _env_file=None,
-        BASE_URL="https://provider.example/v1",
-        API_KEY="super-secret-api-key",
-        OPENAI_API_KEY="sk-super-secret-openai-key",
+        BASE_URL=SecretStr("https://provider.example/v1"),
+        API_KEY=SecretStr("super-secret-api-key"),
+        OPENAI_API_KEY=SecretStr("sk-super-secret-openai-key"),
     )
 
     assert "super-secret-api-key" not in str(config)
     assert "super-secret-api-key" not in repr(config)
     assert "sk-super-secret-openai-key" not in str(config)
     assert "sk-super-secret-openai-key" not in repr(config)
+    assert config.API_KEY is not None
     assert "super-secret-api-key" not in str(config.API_KEY)
     assert config.API_KEY.get_secret_value() == "super-secret-api-key"
 

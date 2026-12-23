@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import io
 from types import SimpleNamespace
+from typing import Any, cast
 from unittest.mock import MagicMock
 
 import httpx2
 import openai
 import pytest
+from fastapi import Request
 from fastapi.testclient import TestClient
 from pydantic import SecretStr, ValidationError
 from pypdf import PdfWriter
 from sqlalchemy import create_engine, inspect, text
+from starlette.datastructures import State
 
 import rag_app.core.llm as llm_module
 from rag_app.core.config import (
@@ -56,6 +59,15 @@ from rag_app.services.document_chat import (
 )
 from rag_app.services.text_extractor import TextExtractionError, TextExtractorService
 
+
+@pytest.fixture(autouse=True)
+def _disable_dotenv(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep tests isolated from the repository .env file."""
+    monkeypatch.setattr(
+        Settings, "model_config", {**Settings.model_config, "env_file": None}
+    )
+
+
 # ---------------------------------------------------------------------------
 # create_document
 # ---------------------------------------------------------------------------
@@ -97,7 +109,7 @@ def test_create_db_engine_hides_bound_parameters(monkeypatch):
     """create_db_engine must pass hide_parameters so errors never leak bound values."""
     import rag_app.core.database as database_module
 
-    captured: dict[str, object] = {}
+    captured: dict[str, Any] = {}
 
     def fake_create_engine(url, **kwargs):
         captured["kwargs"] = kwargs
@@ -558,8 +570,7 @@ class _StubOpenAI:
 @pytest.fixture
 def stub_llm_client(monkeypatch) -> LLMClient:
     monkeypatch.setattr(llm_module, "OpenAI", _StubOpenAI)
-    config = Settings(  # type: ignore[call-arg]  # _env_file is runtime-only
-        _env_file=None,
+    config = Settings(
         BASE_URL=SecretStr("https://llm.example/v1"),
         OPENAI_API_KEY=SecretStr("sk-test-secret"),
         OPENAI_MODEL="test-model",
@@ -791,9 +802,8 @@ def test_lifespan_warns_when_legacy_default_database_exists(monkeypatch, tmp_pat
         lambda database_url: legacy_database,
     )
     app_settings = Settings(
-        _env_file=None,
-        OPENAI_API_KEY="sk-test",
-        BASE_URL="https://provider.example/v1",
+        OPENAI_API_KEY=SecretStr("sk-test"),
+        BASE_URL=SecretStr("https://provider.example/v1"),
         DATABASE_URL=f"sqlite:///{tmp_path / 'new.db'}",
         LOG_LEVEL="INFO",
     )
@@ -823,9 +833,8 @@ def test_lifespan_creates_tables_and_closes_llm_on_shutdown(monkeypatch, tmp_pat
 
     db_url = f"sqlite:///{tmp_path / 'lifespan.db'}"
     app_settings = Settings(
-        _env_file=None,
-        OPENAI_API_KEY="sk-test",
-        BASE_URL="https://provider.example/v1",
+        OPENAI_API_KEY=SecretStr("sk-test"),
+        BASE_URL=SecretStr("https://provider.example/v1"),
         DATABASE_URL=db_url,
         LOG_LEVEL="CRITICAL",
     )
@@ -868,8 +877,7 @@ def test_application_instances_use_their_configured_databases(monkeypatch, tmp_p
     monkeypatch.setattr(main_module, "LLMClient", _NoopLLM)
 
     def _custom_app(filename: str):
-        app_settings = Settings(  # type: ignore[call-arg]  # _env_file is runtime-only
-            _env_file=None,
+        app_settings = Settings(
             OPENAI_API_KEY=SecretStr("sk-test"),
             BASE_URL=SecretStr("https://provider.example/v1"),
             DATABASE_URL=f"sqlite:///{tmp_path / filename}",
@@ -944,9 +952,8 @@ def test_lifespan_with_configured_api_key_skips_auth_disabled_warning(
 
     monkeypatch.setattr(main_module, "LLMClient", _NoopLLM)
     app_settings = Settings(
-        _env_file=None,
-        OPENAI_API_KEY="sk-test",
-        BASE_URL="https://provider.example/v1",
+        OPENAI_API_KEY=SecretStr("sk-test"),
+        BASE_URL=SecretStr("https://provider.example/v1"),
         API_KEY=SecretStr("configured-key"),
         DATABASE_URL=f"sqlite:///{tmp_path / 'configured.db'}",
         LOG_LEVEL="INFO",
@@ -969,8 +976,11 @@ def test_get_llm_client_returns_client_from_app_state():
     from rag_app.api.deps import get_llm_client
 
     llm_client = object()
-    request = SimpleNamespace(
-        app=SimpleNamespace(state=SimpleNamespace(llm_client=llm_client))
+    request = cast(
+        Request[State],
+        SimpleNamespace(
+            app=SimpleNamespace(state=SimpleNamespace(llm_client=llm_client))
+        ),
     )
 
     assert get_llm_client(request) is llm_client
@@ -981,7 +991,7 @@ def test_main_starts_uvicorn_with_configured_host_and_port(monkeypatch):
 
     import rag_app.main as main_module
 
-    captured = {}
+    captured: dict[str, Any] = {}
 
     def fake_run(app, *, host, port):
         captured.update(app=app, host=host, port=port)
