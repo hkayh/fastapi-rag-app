@@ -10,6 +10,7 @@ The fixtures and test environment defaults intentionally isolate every test from
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 # Install deterministic configuration before importing application modules.
@@ -36,14 +37,14 @@ os.environ.update(_TEST_ENV)
 os.environ.pop("API_KEY", None)
 os.environ.pop("base_url", None)
 
-import pytest  # noqa: E402
-from fastapi.testclient import TestClient  # noqa: E402
-from sqlalchemy import create_engine  # noqa: E402
-from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session, sessionmaker
 
-from rag_app.core.config import settings  # noqa: E402
-from rag_app.core.database import Base  # noqa: E402
-from rag_app.models.document import Document  # noqa: E402, F401
+from rag_app.core.config import settings
+from rag_app.core.database import Base
+from rag_app.models.document import Document
 
 DEFAULT_USAGE: dict[str, int] = {
     "prompt_tokens": 3,
@@ -118,7 +119,7 @@ _SETTING_NAMES = (
 
 
 @pytest.fixture(autouse=True)
-def _isolate_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+def _isolate_settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Restore global settings after every test and disable auth by default."""
     for name in _SETTING_NAMES:
         monkeypatch.setattr(settings, name, getattr(settings, name))
@@ -154,7 +155,7 @@ def session_factory(db_engine) -> sessionmaker:
 
 
 @pytest.fixture
-def db_session(session_factory) -> Session:
+def db_session(session_factory) -> Iterator[Session]:
     """Yield a SQLAlchemy session for direct service/database assertions."""
     session = session_factory()
     try:
@@ -211,7 +212,7 @@ def test_app(session_factory, fake_llm):
 
 
 @pytest.fixture
-def client(test_app) -> TestClient:
+def client(test_app) -> Iterator[TestClient]:
     """HTTP test client that surfaces server errors as real 500 responses."""
     test_client = TestClient(test_app, raise_server_exceptions=False)
     try:

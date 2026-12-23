@@ -282,10 +282,10 @@ def test_separate_app_instances_enforce_their_own_api_keys(fake_llm):
     from rag_app.main import create_app
 
     def _custom_app(key: str):
-        app_settings = Settings(
+        app_settings = Settings(  # type: ignore[call-arg]  # _env_file is runtime-only
             _env_file=None,
-            OPENAI_API_KEY="sk-test",
-            BASE_URL="https://provider.example/v1",
+            OPENAI_API_KEY=SecretStr("sk-test"),
+            BASE_URL=SecretStr("https://provider.example/v1"),
             ENVIRONMENT="production",
             API_KEY=SecretStr(key),
             LOG_LEVEL="CRITICAL",
@@ -597,7 +597,7 @@ def test_settings_loads_values_and_json_cors_origins_from_env_file(
     _clear_config_environment(monkeypatch)
     env_file = tmp_path / "test.env"
     env_file.write_text(
-        "\n".join(
+        "\n".join(  # noqa: FLY002 - readable test env-file fixture
             [
                 'CORS_ORIGINS=["https://app.example","https://admin.example"]',
                 "OPENAI_API_KEY=sk-env-secret",

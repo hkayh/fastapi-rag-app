@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 
 from rag_app.core.config import Settings, settings
 from rag_app.core.errors import LLMProviderError, LLMTimeoutError
@@ -83,18 +84,16 @@ def test_register_document_rejects_content_over_context_window(
     assert db_session.query(Document).count() == 0
 
 
-def test_document_context_budget_uses_each_apps_settings(
-    session_factory, fake_llm
-):
+def test_document_context_budget_uses_each_apps_settings(session_factory, fake_llm):
     """Document creation and chat must use the request app's context window."""
     from rag_app.api import deps
     from rag_app.main import create_app
 
     def build_app(context_window_tokens: int):
-        app_settings = Settings(
+        app_settings = Settings(  # type: ignore[call-arg]  # _env_file is runtime-only
             _env_file=None,
-            OPENAI_API_KEY="sk-test",
-            BASE_URL="https://provider.example/v1",
+            OPENAI_API_KEY=SecretStr("sk-test"),
+            BASE_URL=SecretStr("https://provider.example/v1"),
             MODEL_CONTEXT_WINDOW_TOKENS=context_window_tokens,
             LOG_LEVEL="CRITICAL",
         )
@@ -166,7 +165,9 @@ def test_get_missing_document_returns_404(client):
     assert response.json() == {"detail": "Document not found"}
 
 
-@pytest.mark.parametrize("document_id", ["abc", "1.5", "null", "1; DROP TABLE documents"])
+@pytest.mark.parametrize(
+    "document_id", ["abc", "1.5", "null", "1; DROP TABLE documents"]
+)
 def test_get_document_with_invalid_id_returns_422(client, document_id):
     response = client.get(f"/api/v1/documents/{document_id}")
 
@@ -228,9 +229,7 @@ def test_document_chat_missing_document_returns_404(client, fake_llm):
     )
 
     assert response.status_code == 404
-    assert response.json() == {
-        "detail": "Document with ID 123456 not found."
-    }
+    assert response.json() == {"detail": "Document with ID 123456 not found."}
     assert fake_llm.calls == []
 
 
