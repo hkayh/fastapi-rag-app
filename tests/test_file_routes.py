@@ -398,3 +398,20 @@ def test_sanitize_filename_limits_length_to_200_characters():
 
     assert len(sanitized) == 200
     assert not sanitized.endswith((" ", "."))
+
+
+@pytest.mark.parametrize(
+    ("raw_filename", "expected"),
+    [
+        ("a" * 250, "a" * 200),
+        ("a" * 199 + "." + "b" * 250, "a" * 199),
+    ],
+)
+def test_sanitize_filename_truncates_when_extension_is_absent_or_too_long(
+    raw_filename, expected
+):
+    sanitized = sanitize_filename(raw_filename)
+
+    assert sanitized == expected
+    assert len(sanitized) <= 200
+    assert not sanitized.endswith((" ", "."))

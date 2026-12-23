@@ -573,6 +573,24 @@ def test_settings_rejects_invalid_log_level(monkeypatch):
         )
 
 
+@pytest.mark.parametrize(("field", "value"), [("LOG_LEVEL", 10), ("ENVIRONMENT", 1)])
+def test_settings_rejects_non_string_log_level_and_environment(
+    monkeypatch, field, value
+):
+    _clear_config_environment(monkeypatch)
+    kwargs = {
+        "_env_file": None,
+        "BASE_URL": "https://provider.example/v1",
+        "OPENAI_API_KEY": "sk-test",
+        field: value,
+    }
+
+    with pytest.raises(ValidationError) as exc_info:
+        Settings(**kwargs)
+
+    assert any(error["loc"] == (field,) for error in exc_info.value.errors())
+
+
 def test_settings_loads_values_and_json_cors_origins_from_env_file(
     monkeypatch, tmp_path
 ):

@@ -504,6 +504,28 @@ def test_text_extractor_rejects_pdf_without_readable_text():
         TextExtractorService.extract_text("scanned.pdf", buffer.getvalue())
 
 
+def test_text_extractor_skips_pdf_pages_with_only_whitespace(monkeypatch):
+    class _FakePage:
+        def __init__(self, text: str) -> None:
+            self.text = text
+
+        def extract_text(self) -> str:
+            return self.text
+
+    class _FakeReader:
+        def __init__(self, stream) -> None:
+            self.pages = [_FakePage("   \n\t "), _FakePage("Readable page")]
+
+    monkeypatch.setattr(
+        "rag_app.services.text_extractor.PdfReader",
+        _FakeReader,
+    )
+
+    extracted = TextExtractorService.extract_from_pdf(b"ignored")
+
+    assert extracted == "Readable page"
+
+
 def test_text_extractor_wraps_corrupt_pdf_error():
     with pytest.raises(TextExtractionError, match="Failed to parse PDF document"):
         TextExtractorService.extract_text("broken.pdf", b"this is not a pdf")
@@ -916,6 +938,71 @@ def test_lifespan_refuses_production_with_blank_api_key(monkeypatch, api_key):
     with pytest.raises(RuntimeError, match="API_KEY"):
         with TestClient(main_module.app):
             pass
+
+
+def test_lifespan_with_configured_api_key_skips_auth_disabled_warning(
+    monkeypatch, tmp_path
+):
+    import rag_app.main as main_module
+
+    class _NoopLLM:
+        def __init__(self, settings):
+            self.settings = settings
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(main_module, "LLMClient", _NoopLLM)
+    app_settings = Settings(
+        _env_file=None,
+        OPENAI_API_KEY="sk-test",
+        BASE_URL="https://provider.example/v1",
+        API_KEY=SecretStr("configured-key"),
+        DATABASE_URL=f"sqlite:///{tmp_path / 'configured.db'}",
+        LOG_LEVEL="INFO",
+    )
+    stream = io.StringIO()
+    try:
+        configure_logging("INFO", stream=stream, force=True)
+        app = main_module.create_app(app_settings)
+        with TestClient(app):
+            pass
+        logged_output = stream.getvalue()
+    finally:
+        configure_logging("INFO", force=True)
+
+    assert "API_KEY is not configured" not in logged_output
+    assert "Application shutdown complete" in logged_output
+
+
+def test_get_llm_client_returns_client_from_app_state():
+    from rag_app.api.deps import get_llm_client
+
+    llm_client = object()
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(llm_client=llm_client))
+    )
+
+    assert get_llm_client(request) is llm_client
+
+
+def test_main_starts_uvicorn_with_configured_host_and_port(monkeypatch):
+    import uvicorn
+
+    import rag_app.main as main_module
+
+    captured = {}
+
+    def fake_run(app, *, host, port):
+        captured.update(app=app, host=host, port=port)
+
+    monkeypatch.setattr(uvicorn, "run", fake_run)
+    monkeypatch.setattr(settings, "HOST", "127.0.0.2")
+    monkeypatch.setattr(settings, "PORT", 8123)
+
+    main_module.main()
+
+    assert captured == {"app": main_module.app, "host": "127.0.0.2", "port": 8123}
 
 
 # ---------------------------------------------------------------------------
