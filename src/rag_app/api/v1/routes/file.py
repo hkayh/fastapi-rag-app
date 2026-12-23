@@ -132,8 +132,7 @@ def upload_document(
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=(
-                f"Unsupported file format: '.{extension}'. "
-                f"{SUPPORTED_FORMATS_MESSAGE}"
+                f"Unsupported file format: '.{extension}'. {SUPPORTED_FORMATS_MESSAGE}"
             ),
         )
 
