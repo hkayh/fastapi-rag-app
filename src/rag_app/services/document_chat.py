@@ -12,16 +12,14 @@ from rag_app.core.context_budget import (
     prompt_fits_context,
 )
 from rag_app.core.errors import PromptContextLimitError
-from rag_app.models.document import Document
 from rag_app.core.llm import LLMClient
+from rag_app.models.document import Document
 from rag_app.schemas.chat import ChatUsage, DocumentChatRequest, DocumentChatResponse
 from rag_app.services.document import CONTEXT_LIMIT_DETAIL
 
 
 class DocumentNotFoundError(Exception):
     """Domain exception raised when a requested document does not exist."""
-
-    pass
 
 
 class DocumentChatService:

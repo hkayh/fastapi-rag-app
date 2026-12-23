@@ -13,8 +13,6 @@ from rag_app.core.config import DEFAULT_DATABASE_PATH, DEFAULT_DATABASE_URL
 class Base(DeclarativeBase):
     """Declarative base for SQLAlchemy models (currently Document)."""
 
-    pass
-
 
 def find_legacy_default_database(
     database_url: str, cwd: Path | None = None

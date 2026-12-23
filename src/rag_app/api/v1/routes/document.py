@@ -3,17 +3,17 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, status
-from rag_app.api.auth import get_api_key
 from sqlalchemy.orm import Session
 
+from rag_app.api.auth import get_api_key
 from rag_app.api.deps import get_db, get_document_chat_service, get_settings
 from rag_app.core.config import Settings
-from rag_app.models.document import Document
 from rag_app.core.errors import (
     LLMProviderError,
     LLMTimeoutError,
     PromptContextLimitError,
 )
+from rag_app.models.document import Document
 from rag_app.schemas.chat import DocumentChatRequest, DocumentChatResponse
 from rag_app.schemas.document import DocumentCreate, DocumentResponse
 from rag_app.services.document import create_document

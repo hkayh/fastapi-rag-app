@@ -11,3 +11,4 @@ documents.db
 *.db
 *.sqlite
 *.sqlite3
+.coverage
