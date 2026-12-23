@@ -1,0 +1,107 @@
+name: Quality & Security Gate (fastapi-rag-app)
+
+on:
+  push:
+    branches: [ main, master, develop ]
+  pull_request:
+    branches: [ main, master, develop ]
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  secret-scan:
+    name: Secret Scanning (Gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  lint-and-typecheck:
+    name: Lint, Format & Type Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version-file: "pyproject.toml"
+
+      - name: Sync dependencies from uv.lock
+        run: uv sync --locked --dev
+
+      - name: Run Ruff linter
+        run: uv run --no-sync ruff check .
+
+      - name: Check formatting with Ruff
+        run: uv run --no-sync ruff format --check .
+
+      - name: Run Mypy type checker
+        run: uv run --no-sync mypy src/rag_app tests || true # Remove '|| true' once types are strict
+
+  sast-and-sca:
+    name: Security Scans (Bandit, Semgrep, pip-audit)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version-file: "pyproject.toml"
+
+      - name: Run Bandit (Python SAST)
+        run: uvx bandit -r src/rag_app -ll -ii
+
+      - name: Run pip-audit on uv.lock export
+        run: |
+          uv export --format requirements-txt --no-dev --output-file requirements-audit.txt
+          uvx pip-audit -r requirements-audit.txt
+          rm -f requirements-audit.txt
+
+      - name: Run Semgrep (Security Rules)
+        run: uvx semgrep scan --config auto --error --exclude tests/ src/rag_app
+
+  test-suite:
+    name: Automated Tests (pytest)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version-file: "pyproject.toml"
+
+      - name: Sync dependencies from uv.lock
+        run: uv sync --locked --dev
+
+      - name: Run Pytest with Coverage
+        run: uv run --no-sync pytest --cov=rag_app --cov-report=term-missing --cov-fail-under=70
