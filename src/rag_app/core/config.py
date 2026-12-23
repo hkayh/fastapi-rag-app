@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     )
     LOG_LEVEL: LogLevel = "INFO"
     DATABASE_URL: str = DEFAULT_DATABASE_URL
-    HOST: str = "0.0.0.0"
+    HOST: str = "0.0.0.0"  # nosec B104 - intentional default bind for container/reverse-proxy
     PORT: int = 8000
 
     model_config = SettingsConfigDict(
