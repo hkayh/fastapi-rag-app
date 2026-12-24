@@ -968,8 +968,43 @@ def test_lifespan_with_configured_api_key_skips_auth_disabled_warning(
     finally:
         configure_logging("INFO", force=True)
 
-    assert "API_KEY is not configured" not in logged_output
+    assert "authentication is disabled" not in logged_output
+    assert "no authentication key is configured" not in logged_output
     assert "Application shutdown complete" in logged_output
+
+
+def test_lifespan_warns_when_api_key_is_unconfigured(monkeypatch, tmp_path):
+    import rag_app.main as main_module
+
+    class _NoopLLM:
+        def __init__(self, settings):
+            self.settings = settings
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(main_module, "LLMClient", _NoopLLM)
+    app_settings = Settings(
+        ENVIRONMENT="development",
+        OPENAI_API_KEY=SecretStr("sk-test"),
+        BASE_URL=SecretStr("https://provider.example/v1"),
+        DATABASE_URL=f"sqlite:///{tmp_path / 'unconfigured.db'}",
+        LOG_LEVEL="INFO",
+    )
+    stream = io.StringIO()
+    try:
+        configure_logging("INFO", stream=stream, force=True)
+        app = main_module.create_app(app_settings)
+        with TestClient(app):
+            pass
+        logged_output = stream.getvalue()
+    finally:
+        configure_logging("INFO", force=True)
+
+    assert (
+        "Service authentication is disabled in development mode because no "
+        "authentication key is configured" in logged_output
+    )
 
 
 def test_get_llm_client_returns_client_from_app_state():
