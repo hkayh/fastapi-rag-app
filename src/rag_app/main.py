@@ -48,7 +48,7 @@ def create_app(app_settings: Settings) -> FastAPI:
             )
         if not api_key_configured:
             logger.warning(
-                "API_KEY is not configured; authentication is disabled in %s mode",
+                "Service authentication is disabled in %s mode because no authentication key is configured",
                 app_settings.ENVIRONMENT,
             )
 
